@@ -19,4 +19,4 @@ Both work; Astrolabe is slightly better.
 Inspired by **SEMI** (Scripting Engine for Melvor Idle). Huge thanks to **Psycast** and **TehAlpacalypse** for
 creating SEMI Core and all of its submods, which these mods are modelled on.
 
-I also worked on SEMI's auto farming.
+I also worked on SEMI's auto farming, specifically for the Into the Abyss expansion.
