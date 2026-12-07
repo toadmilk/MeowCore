@@ -33,7 +33,7 @@ public partial class MeowFarm : IMod
         public bool Enabled { get; set; } = false;                                   // master switch: off = nothing is changed
         public bool AutoBuyWine { get; set; } = true; 
         public int WineKeep { get; set; } = 100;                                     // buy Wine when the bank has fewer than this
-        public long WineMinGold { get; set; } = 1_000_000;                                   // never let buying Wine take gold below this
+        public long WineMinGold { get; set; } = 100_000;                                     // never let buying Wine take gold below this
         public Dictionary<string, CategorySettings> Farming { get; set; } = new();   // by farming category id
         public List<string> IgnoredPlots { get; set; } = new();                      // farming plot ids
         public MillSettings Mill { get; set; } = new();                              // the grain mill (MeowFarm.Mill.cs)
@@ -472,7 +472,6 @@ public partial class MeowFarm : IMod
         BaseButton seeds = Ui.Check("Seeds", s.Enabled, v => { s.Enabled = v; SaveSettings(); });
         seeds.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
         seedRow.AddChild(seeds);
-        seedRow.AddChild(Spacer());
         var priority = new OptionButton { TooltipText = "Custom order: plots get the first seed you can plant.\nFewest crops in bank: plots get the seed whose crop (what you harvest, not the seed) you have the fewest of, counting the grain mill's stored goods too." };
         foreach (var (_, label) in Priorities) priority.AddItem(label);
         priority.Selected = Math.Max(0, Array.FindIndex(Priorities, p => p.id == s.Priority));
@@ -495,7 +494,6 @@ public partial class MeowFarm : IMod
             BaseButton compost = Ui.Check("Compost", s.CompostEnabled, v => { s.CompostEnabled = v; SaveSettings(); });
             compost.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
             compostRow.AddChild(compost);
-            compostRow.AddChild(Spacer());
             compostRow.AddChild(ResetButton("Back to best first, only Fertiliser on", () => { bool on = s.CompostEnabled; s.CompostDefaults = 0; Category(cat); s.CompostEnabled = on; }));
 
             var byItem = CompostItems().ToDictionary(i => i.Id);

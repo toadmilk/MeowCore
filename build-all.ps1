@@ -21,8 +21,8 @@ $failed = @()
 foreach ($p in $projects) {
     Write-Host "`n=== $($p.BaseName) ===" -ForegroundColor Cyan
     # MeowCore is built first; the mods only reference it, so don't let each one rebuild it.
-    $extra = if ($p.BaseName -eq 'MeowCore') { @() } else { @('-p:BuildProjectReferences=false') }
-    dotnet build $p.FullName -nologo -v:minimal @extra
+    if ($p.BaseName -eq 'MeowCore') { dotnet build $p.FullName -nologo -v:minimal }
+    else { dotnet build $p.FullName -nologo -v:minimal -p:BuildProjectReferences=false }
     if ($LASTEXITCODE -ne 0) {
         $failed += $p.BaseName
         if ($p.BaseName -eq 'MeowCore') { break }   # the mods can't build without it

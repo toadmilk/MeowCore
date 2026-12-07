@@ -1,29 +1,27 @@
-# MeowCore mods for Melvor Idle 2
-
-![MeowCore](docs/meowcore-menu.png)
+# Meow Core mods for Melvor Idle 2
 
 Quality-of-life mods for Melvor Idle 2.
 
-- **MeowCore** (`MeowCore/`): the shared base. Adds a MeowCore entry to the top bar and a menu listing the
-  installed MeowCore mods. Other mods build on it. Details: [MeowCore/README.md](MeowCore/README.md).
+- **Meow Core** (`MeowCore/`): the shared base. Adds a Meow Core entry to the top bar and a menu listing the
+  installed Meow Core mods. Other mods build on it. Details: [MeowCore/README.md](MeowCore/README.md).
+![Meow Core](docs/meowcore-menu.png)
 - **Meow Open** (`MeowOpen/`): opens chests and other openable items automatically.
   Pick items in its window; locked items can't be added or opened; optional "keep one of each".
+![Meow Open](docs/meow-open.png)
 - **Meow Sell** (`MeowSell/`): sells selected items automatically when they enter your bank.
   Pick items in its window; locked items can't be added or sold; keeps one of each by default.
+![Meow Sell](docs/meow-sell.png)
+
+
 - **Meow Farm** (`MeowFarm/`): picks each farming plot's seed (custom order or fewest crops in bank) and compost
   by a priority you set; the game's own farming automations still incur the Wine cost.
   Also switches the game's Auto Plant / Harvest / Water / Compost for a whole plot type at once, shows each plot
   type's estimated Wine per day, and can keep Wine topped up from the shop. It never plants, harvests or composts
   itself. On the mill page it can keep the mill running, top up its stored
   goods after each Mill Farm harvest, and switch product by priority.
+![Meow Farm](docs/meow-farm.png)
 - **Meow Ranch** (`MeowRanch/`): keeps your enclosures in good repair and your animals happy. Repairs enclosures
   you can afford once maintenance drops below a % you pick (75% by default, which is the recommended level), and pets animals that want it.
-
-![Meow Open](docs/meow-open.png)
-
-![Meow Sell](docs/meow-sell.png)
-
-![Meow Farm](docs/meow-farm.png)
 
 ## Requirements
 
