@@ -43,7 +43,7 @@ public static class RecentEvents
         {
             string description = text;
             string list = items == null ? "" : ItemList(items);
-            if (list.Length > 0) description += "\n" + list + (more > 0 ? $"  and {more:N0} more" : "");
+            if (list.Length > 0) description += "\n" + list + (more > 0 ? $", and {more:N0} more" : "");
             game.EventLog.LogEvent(new ModEventLogEntry(title, description, icon));   // the title is a plain Label
             return true;
         }
@@ -54,9 +54,12 @@ public static class RecentEvents
         }
     }
 
-    /// <summary>"[icon] 1,234 Name" for each item, two spaces apart, as BBCode.</summary>
+    /// <summary>"[icon] <b>1,234x</b> Name" for each item, comma separated, as BBCode.</summary>
     public static string ItemList(IEnumerable<(Item item, long qty)> items) =>
-        string.Join("  ", items.Select(x => $"{ItemIcon(x.item)}{x.qty:N0} {Escape(x.item.DisplayName.GetPluralText((int)Math.Min(x.qty, int.MaxValue)))}"));
+        string.Join(", ", items.Select(x => $"{ItemIcon(x.item)}{Count(x.item, x.qty)}"));
+
+    /// <summary>"<b>1,234x</b> Name" as BBCode: the quantity in bold, the name escaped.</summary>
+    public static string Count(Item item, long qty) => $"[b]{qty:N0}x[/b] {Escape(ItemText.Name(item, qty))}";
 
     /// <summary>The item's icon inline, sized like the game's own entries ("" if it has none).</summary>
     public static string ItemIcon(Item item)

@@ -282,10 +282,10 @@ public static class Ui
             flow.AddThemeConstantOverride("v_separation", 4);
             foreach (var (it, q) in found)
             {
-                var chip = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Pass, TooltipText = it.DisplayName.GetPluralText((int)q) };
+                var chip = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Pass, TooltipText = ItemText.Name(it, q) };
                 chip.AddThemeConstantOverride("separation", 3);
                 chip.AddChild(Icon(it.Icon, 22));
-                chip.AddChild(new Label { Text = q.ToString("N0"), MouseFilter = Control.MouseFilterEnum.Ignore });
+                chip.AddChild(new Label { Text = $"{q:N0}x", MouseFilter = Control.MouseFilterEnum.Ignore });
                 flow.AddChild(chip);
             }
             if (more > 0) flow.AddChild(Dim($"and {more} more"));

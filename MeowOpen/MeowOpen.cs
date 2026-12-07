@@ -172,7 +172,7 @@ public class MeowOpen : IMod
         string head = $"{ItemText.Count(item, qty)} opened";
 
         // the game's Recent Events list: "5x Bird Nest opened" and the rarest finds with their icons
-        if (_game != null && RecentEvents.Post(_game, Title, RecentEvents.Escape(head), item.Icon, top, more, _ctx.Log)) return;
+        if (_game != null && RecentEvents.Post(_game, Title, $"{RecentEvents.Count(item, qty)} opened", item.Icon, top, more, _ctx.Log)) return;
         Ui.Toast(head + (top.Count > 0 ? " and found:" : ""), item.Icon, top, more);   // fallback
     }
 
