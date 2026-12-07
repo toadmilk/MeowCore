@@ -26,3 +26,8 @@ This builds MeowCore too and writes the DLLs straight into `mods\MeowCore` and `
 The game folder is `GameDir` in each `.csproj` (defaults to the Steam path above); change it if yours differs.
 
 Built DLLs and per-character settings (`settings.json`) are not in the repository.
+
+## Credits
+
+Inspired by **SEMI** (Scripting Engine for Melvor Idle). Huge thanks to **Psycast** and **TehAlpacalypse** for
+creating SEMI Core and all of its submods, which these mods are modelled on.
