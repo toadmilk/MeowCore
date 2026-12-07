@@ -12,3 +12,10 @@ settings.json
 keys.json
 loader-state.json
 windows.json
+
+# generated XML docs, leftovers from renames, editor folders
+*.xml
+_old_obj/
+*_tmp/
+.vscode/
+AstrolabeLoader.log
