@@ -17,6 +17,11 @@ the windows use a plainer look.
 | `Ui/Ui.cs` | `Ui.MakeWindow`, controls (`Btn`, `Check`, `Heading`, `Hint`, `Dim`, `Indent`, `Icon`), `StyleToggle` (green-when-on tiles), `LockBadge`, `Toast`, `PanelStyle`, `Palette`. |
 | `RecentEvents.cs` | `RecentEvents.Post(game, title, text, icon, items, more, log)`: an entry in the game's Recent Events list, with item icons, in MeowCore's filter category. |
 | `EventFilter.cs` | Adds the **MeowCore Notifications** row to the game's own Recent Events **Event Filtering** list, under "Item Lost due to Bank Full". |
+| `Game/GameSession.cs` | `GameSession.Current`, `Opened` / `Closed` events: MeowCore notices a character opening or closing once and tells every mod. |
+| `Game/GameBank.cs` | The open character's bank: `Quantity`, `IsLocked`, `LockedItems`, `IsFull`, `Snapshot` / `Gained`, and main-thread events `ItemGained`, `LockChanged`, `StacksChanged` (hooked per character, unhooked on close). |
+| `Game/MainThread.cs` | `MainThread.Post(action)`: hand work from the game's background threads to the main thread (run at MeowCore's next frame). |
+| `Game/ItemText.cs` | Item wording: `Name`, `Count` ("5x Bird Nests"), `List`, `RarestFirst`. |
+| `Game/DropTables.cs` | `DropTables.GetShares(openable)` / `ShareOf`: each reward's chance per open, from the game's own drop table (`OpenableCapability.AlwaysDrops` and `DropTable`). |
 | `Settings.cs` | `CharacterSettings<T>` (per-character JSON in a mod's folder) and `MeowcoreSettings` (MeowCore's own: `mods\MeowCore\settings.json`). |
 
 Put anything that more than one mod will use here.
@@ -40,6 +45,9 @@ Put anything that more than one mod will use here.
 4. Notices: `RecentEvents.Post(game, "My Mod", RecentEvents.Escape(text), icon, items, log: ctx.Log)`; if it returns
    false, fall back to `Ui.Toast(...)`.
 5. Settings: `new CharacterSettings<MySettings>(ctx.Directory)` then `Load(game)` / `Save(game, s)`.
+6. Characters and the bank: subscribe in `OnLoad` to `GameSession.Opened` / `Closed` (load and save settings
+   there) and to `GameBank.ItemGained` / `LockChanged` / `StacksChanged`; they run on the main thread and MeowCore
+   cleans up the game hooks itself when a character closes.
 
 ## Load order
 

@@ -1,16 +1,9 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
-using System.Text;
 using GamesByMalcs.Melvor2;
-using GamesByMalcs.Melvor2.Components.Inventories;   // IReadonlyItemStack, ItemQuantityChangedEventArgs
-using LockChangedArgs = GamesByMalcs.Melvor2.Core.ValueChangedEventArgs<bool>;
-using StacksChangedArgs = GamesByMalcs.Melvor2.DataStructures.CollectionChangedEventArgs<GamesByMalcs.Melvor2.Components.Inventories.IReadonlyItemStack>;
+using GamesByMalcs.Melvor2.Components.Inventories;   // IReadonlyItemStack
 using GamesByMalcs.Melvor2.Data.Items;               // Item, OpenableCapability
-using GamesByMalcs.Melvor2.Entities;                 // GameEntity
-using GamesByMalcs.Melvor2.Entities.Bank;            // BankEntity
 using Godot;
 using MelvorModLoader;
 using Meowcore;
@@ -18,8 +11,10 @@ using Meowcore;
 namespace MeowOpen;
 
 /// <summary>
-/// Meow Open: a port of "SEMI Auto Open". Selected openable items are opened automatically as they reach the bank
-/// (and when their stack is unlocked); locked stacks never are. Lives in the Meowcore menu (needs mods\Meowcore).
+/// Meow Open: inspired by "SEMI Auto Open". Selected openable items are opened automatically as they reach the bank
+/// (and when their stack is unlocked); locked stacks never are. Lives in the MeowCore menu (needs mods\MeowCore).
+/// The character lifecycle, the bank and its events, and item wording come from MeowCore
+/// (GameSession, GameBank, MainThread, ItemText, DropTables).
 /// </summary>
 public class MeowOpen : IMod
 {
@@ -40,24 +35,14 @@ public class MeowOpen : IMod
     CharacterSettings<Settings> _store = null!;
     Settings _settings = new();
     Game? _game;
-    BankEntity? _bank;
     int _frame;
 
-    // items to look at; filled by the game's events (maybe on a background thread), drained in Frame
-    readonly ConcurrentQueue<Item> _pending = new();
+    // items to look at (deduplicated), opened in one pass every 6 frames; all on the main thread
+    readonly HashSet<Item> _pending = new(ReferenceEqualityComparer.Instance);
+    bool _gridDirty;
 
-    // bank stacks whose lock we watch, and flags set by the game's events for the next frame
-    // (each with the handler we added, so it can be taken off again)
-    readonly Dictionary<IReadonlyItemStack, EventHandler<LockChangedArgs>> _watched = new(ReferenceEqualityComparer.Instance);
-    volatile bool _stacksDirty, _gridDirty;
-
-    // the game's bank events we listen to, kept so they can be removed when the character closes
-    EventHandler<ItemQuantityChangedEventArgs>? _onQuantity;
-    EventHandler<StacksChangedArgs>? _onStacks;
-
-    // The selected item ids as a set, read by the game's events (maybe on another thread): replaced whole, never
-    // changed in place, so a reader always sees a complete set. _settings.Items stays the saved list.
-    volatile HashSet<string> _selected = new();
+    // the selected item ids as a set, for quick lookups; _settings.Items stays the saved list
+    HashSet<string> _selected = new();
 
     // the openable items of the open character, cheapest first (the game's data doesn't change while playing)
     List<Item> _openables = new();
@@ -73,6 +58,18 @@ public class MeowOpen : IMod
         _store = new CharacterSettings<Settings>(ctx.Directory);   // the same settings.json as before the split
         ctx.Frame += OnFrame;
 
+        // MeowCore tells us when a character opens or closes, and hands the bank's events over on the main thread
+        GameSession.Opened += OnCharacterOpened;
+        GameSession.Closed += OnCharacterClosed;
+        GameBank.ItemGained += item => { if (IsSelected(item)) _pending.Add(item); };
+        GameBank.LockChanged += stack =>
+        {
+            _gridDirty = true;   // redraw the lock badges
+            // unlocking a selected item's stack opens it right away
+            if (!stack.IsLocked && !stack.IsPlaceholder && IsSelected(stack.Item)) _pending.Add(stack.Item);
+        };
+        GameBank.StacksChanged += () => _gridDirty = true;
+
         MeowcoreApi.RegisterFeature("meowopen", Title, "Automatically open chests and other openable items.",
             icon: FirstOpenableIcon,
             open: ShowWindow,
@@ -82,134 +79,61 @@ public class MeowOpen : IMod
     // ================= frame loop =================
     void OnFrame()
     {
-        _frame++;
-
-        if (_frame % 6 == 0 && _bank != null && !GameAccess.IsComputingOffline)
-        {
-            if (_stacksDirty) WatchStacks();
-            if (!_pending.IsEmpty) DrainPending();
-            if (_gridDirty && _win is { Valid: true, Visible: true }) RebuildGrid();   // a stack was (un)locked
-        }
-
-        if (_frame % 30 != 0) return;
-
-        Game? now = GameAccess.CurrentGame;
-        if (now is not { IsSaveLoaded: true }) now = null;
-        if (!ReferenceEquals(now, _game))
-        {
-            if (_win is { Valid: true, Visible: true }) _win.Close();   // saves under the character it belongs to
-            OnCharacterClosed();                      // unhook the previous character first (also on a direct switch)
-            _game = now;
-            if (now != null) OnCharacterOpened(now);
-        }
+        if (++_frame % 6 != 0 || _game == null || GameAccess.IsComputingOffline) return;
+        if (_pending.Count > 0) DrainPending();
+        if (_gridDirty && _win is { Valid: true, Visible: true }) RebuildGrid();   // a stack was (un)locked
     }
 
     void OnCharacterOpened(Game game)
     {
-        while (_pending.TryDequeue(out _)) { }
-        _dropShares.Clear();
+        _game = game;
+        _pending.Clear();
         _settings = _store.Load(game);
         SelectionChanged();
         _openables = game.Data.GetDataRegistryOutput<Item>().GetAllObjects()
             .Where(i => i.Capabilities.TryGet<OpenableCapability>(out _))
             .OrderBy(i => i.SellsFor.Quantity)   // same order as the original
             .ToList();
-        _bank = game.Entities.TryGetObjectById("MelvorBase:Bank", out GameEntity? e) ? e as BankEntity : null;
-        if (_bank == null) { _ctx.Log("Bank entity not found (game updated?)."); return; }
-
-        // Fires for every change, possibly on the game's background thread: only remember, never act here.
-        _onQuantity = (_, args) =>
-        {
-            if (args.QuantityChange > 0 && IsSelected(args.Item)) _pending.Enqueue(args.Item);
-        };
-        _bank.Inventory.ItemQuantityChanged += _onQuantity;
-
-        // Unlocking a stack does not change its quantity, so watch each stack's lock as well.
-        _onStacks = (_, _) => { _stacksDirty = true; _gridDirty = true; };   // hook new stacks next frame
-        _bank.Inventory.StacksChanged += _onStacks;
-        WatchStacks();
-
-        QueueSelected();
+        QueueSelected();   // open what is already waiting in the bank
     }
 
-    void OnCharacterClosed()
+    void OnCharacterClosed(Game game)
     {
-        // take our handlers off the game's objects, so nothing of ours keeps running for a closed character
-        if (_bank != null)
-        {
-            if (_onQuantity != null) _bank.Inventory.ItemQuantityChanged -= _onQuantity;
-            if (_onStacks != null) _bank.Inventory.StacksChanged -= _onStacks;
-        }
-        foreach (var (stack, handler) in _watched) stack.IsLockedChanged -= handler;
-        _watched.Clear();
-        _onQuantity = null;
-        _onStacks = null;
-        _bank = null;
+        if (_win is { Valid: true, Visible: true }) _win.Close();   // saves under the character it belongs to
+        _game = null;
         _openables = new();
-        _stacksDirty = _gridDirty = false;
-        while (_pending.TryDequeue(out _)) { }
-    }
-
-    // ---- unlocking a selected item's stack opens it right away ----
-    // ItemStack.IsLockedChanged fires when a stack is locked or unlocked (maybe on the game's background thread):
-    // only remember the item and that the grid needs redrawing; Frame does the rest.
-    void WatchStacks()
-    {
-        _stacksDirty = false;
-        if (_bank == null) return;
-        var current = new HashSet<IReadonlyItemStack>(_bank.Inventory.Stacks, ReferenceEqualityComparer.Instance);
-        foreach (var stack in current)
-        {
-            if (_watched.ContainsKey(stack)) continue;
-            IReadonlyItemStack st = stack;
-            EventHandler<LockChangedArgs> handler = (_, _) =>
-            {
-                _gridDirty = true;
-                if (!st.IsLocked && !st.IsPlaceholder && IsSelected(st.Item)) _pending.Enqueue(st.Item);
-            };
-            st.IsLockedChanged += handler;
-            _watched[st] = handler;
-        }
-        // stacks that are gone: unhook and forget them
-        foreach (var gone in _watched.Keys.Where(k => !current.Contains(k)).ToList())
-        {
-            gone.IsLockedChanged -= _watched[gone];
-            _watched.Remove(gone);
-        }
+        _pending.Clear();
+        _gridDirty = false;
     }
 
     // ================= core: open items =================
     void DrainPending()
     {
-        var items = new HashSet<Item>();
-        while (_pending.TryDequeue(out Item? it)) items.Add(it);
+        var items = _pending.ToList();
+        _pending.Clear();
         foreach (Item item in items) ProcessItem(item);
     }
 
     void ProcessItem(Item item)
     {
-        if (_bank == null || !_settings.Enabled || !IsSelected(item)) return;
-        if (IsLocked(item)) return;               // locked stacks are never opened
-        if (BankIsFull()) return;
+        if (GameBank.Entity is not { } bank || !_settings.Enabled || !IsSelected(item)) return;
+        if (GameBank.IsLocked(item)) return;      // locked stacks are never opened
+        if (GameBank.IsFull) return;
 
-        int qty = _bank.Inventory.GetQuantity(item);
+        int qty = GameBank.Quantity(item);
         if (_settings.KeepOne) qty--;
         if (qty <= 0) return;
 
         try
         {
-            Dictionary<Item, long> before = Snapshot();
-            _bank.ItemOpening.OpenItem(item, qty);
-            Dictionary<Item, long> after = Snapshot();
-
-            var gained = new List<(Item item, long qty)>();
-            foreach (var (it, q) in after)
-            {
-                if (ReferenceEquals(it, item)) continue;
-                before.TryGetValue(it, out long b);
-                if (q > b) gained.Add((it, q - b));
-            }
-            Notify(item, qty, gained);
+            // the game reports what it opened and what dropped (ItemOpenedEventArgs: Count, Drops)
+            var result = bank.ItemOpening.OpenItem(item, qty);
+            var gained = result.Drops
+                .Where(d => !ReferenceEquals(d.Item, item))
+                .GroupBy(d => d.Item)
+                .Select(g => (item: g.Key, qty: (long)g.Sum(d => (long)d.Quantity)))
+                .ToList();
+            Notify(item, result.Count > 0 ? result.Count : qty, gained);
         }
         catch (Exception ex)
         {
@@ -217,29 +141,15 @@ public class MeowOpen : IMod
         }
     }
 
-    Dictionary<Item, long> Snapshot()
-    {
-        var d = new Dictionary<Item, long>();
-        foreach (var s in _bank!.Inventory.Stacks)
-        {
-            if (s.IsPlaceholder) continue;
-            d.TryGetValue(s.Item, out long cur);
-            d[s.Item] = cur + (long)s.Quantity;
-        }
-        return d;
-    }
-
-    bool IsLocked(Item item) => _bank != null && _bank.Inventory.Stacks.Any(s => s.IsLocked && ReferenceEquals(s.Item, item));
-    bool BankIsFull() => _bank != null && _bank.Inventory.Stacks.Count >= _bank.Inventory.MaxStacks;
     bool IsSelected(Item item) => _selected.Contains(item.Id);
 
-    // Call after any change to _settings.Items: publishes a fresh set for IsSelected.
+    // Call after any change to _settings.Items: refreshes the set IsSelected reads.
     void SelectionChanged() => _selected = new HashSet<string>(_settings.Items);
 
     // Queue every selected item for a look (after loading, closing the window, turning auto open back on).
     void QueueSelected()
     {
-        foreach (Item item in _openables) if (IsSelected(item)) _pending.Enqueue(item);
+        foreach (Item item in _openables) if (IsSelected(item)) _pending.Add(item);
     }
 
     Texture2D? FirstOpenableIcon() => _openables.Select(i => i.Icon).FirstOrDefault(t => t != null);
@@ -249,188 +159,17 @@ public class MeowOpen : IMod
         if (_game != null) _store.Save(_game, _settings);
     }
 
-    // ================= drop tables (found by reflection on OpenableCapability) =================
-    // For each openable item: reward item -> its share of the table (smaller = rarer). The loot table is located
-    // at runtime: any collection whose rows carry an Item and a weight/chance number. Nested tables multiply.
-    readonly Dictionary<Item, Dictionary<Item, double>> _dropShares = new();
-
-    sealed class WalkState
-    {
-        public int Budget = 4000;
-        public readonly HashSet<object> Seen = new(ReferenceEqualityComparer.Instance);
-        public readonly Dictionary<Item, double> Result = new();
-    }
-
-    Dictionary<Item, double> GetDropShares(Item opened)
-    {
-        if (_dropShares.TryGetValue(opened, out var cached)) return cached;
-        var state = new WalkState();
-        try
-        {
-            if (opened.Capabilities.TryGet<OpenableCapability>(out var cap))
-            {
-                object? root = cap;
-                if (root != null)
-                {
-                    Walk(root, 1.0, 0, state);
-                    string top = string.Join(", ", state.Result.OrderBy(kv => kv.Value).Take(5).Select(kv => $"{kv.Key.Id} {kv.Value:P4}"));
-                    _ctx.Log($"Drop table of {opened.Id}: {state.Result.Count} rewards found; rarest: {top}");
-                    if (state.Result.Count == 0)
-                        _ctx.Log("No loot table recognised in OpenableCapability. Its shape:\n" + Shape(root));
-                }
-            }
-        }
-        catch (Exception ex) { _ctx.Log($"Could not read the drop table of {opened.Id}: {ex.Message}"); }
-        _dropShares[opened] = state.Result;
-        return state.Result;
-    }
-
-    static readonly string[] WeightNames = { "weight", "chance", "prob", "rate", "odds" };
-
-    static bool IsSkippedType(Type t) =>
-        t == typeof(string) || t.IsPrimitive || t.IsEnum || t == typeof(Type)
-        || typeof(Delegate).IsAssignableFrom(t) || typeof(Game).IsAssignableFrom(t) || typeof(GameEntity).IsAssignableFrom(t)
-        || (t.Namespace != null && (t.Namespace.StartsWith("Godot") || t.Namespace.StartsWith("System.Reflection")
-                                    || t.Namespace.StartsWith("GamesByMalcs.Melvor2.Localization")));
-
-    static IEnumerable<(string name, object? value)> Members(object o)
-    {
-        Type t = o.GetType();
-        foreach (PropertyInfo p in t.GetProperties(BindingFlags.Public | BindingFlags.Instance))
-        {
-            if (!p.CanRead || p.GetIndexParameters().Length > 0) continue;
-            object? v;
-            try { v = p.GetValue(o); } catch { continue; }
-            yield return (p.Name, v);
-        }
-        foreach (FieldInfo f in t.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
-        {
-            object? v;
-            try { v = f.GetValue(o); } catch { continue; }
-            yield return (f.Name, v);
-        }
-    }
-
-    static double? ToNumber(object? v) => v switch
-    {
-        int i => i, long l => l, short s => s, byte b => b, uint u => u, ulong ul => ul,
-        float f => f, double d => d, decimal m => (double)m,
-        _ => null,
-    };
-
-    static double? FindWeight(object e)
-    {
-        Type t = e.GetType();
-        var members = Members(e).ToList();
-        if (t.IsGenericType && t.GetGenericTypeDefinition() == typeof(KeyValuePair<,>))
-            foreach (var (n, v) in members) if (n == "Value" && ToNumber(v) is double kv) return kv;
-        foreach (string key in WeightNames)
-            foreach (var (n, v) in members)
-                if (n.Contains(key, StringComparison.OrdinalIgnoreCase) && ToNumber(v) is double w) return w;
-        return null;
-    }
-
-    static Item? FindItem(object e, int depth = 0)
-    {
-        if (e is Item direct) return direct;
-        if (depth > 2) return null;
-        var members = Members(e).ToList();
-        foreach (var (_, v) in members) if (v is Item it) return it;
-        if (depth < 2)
-            foreach (var (_, v) in members)
-                if (v != null && v is not System.Collections.IEnumerable && !IsSkippedType(v.GetType()))
-                {
-                    Item? found = FindItem(v, depth + 1);
-                    if (found != null) return found;
-                }
-        return null;
-    }
-
-    static void Walk(object node, double share, int depth, WalkState st)
-    {
-        if (depth > 6 || st.Budget-- <= 0) return;
-        Type t = node.GetType();
-        if (node is Item || IsSkippedType(t)) return;
-        if (!t.IsValueType && !st.Seen.Add(node)) return;
-
-        if (node is System.Collections.IEnumerable seq)
-        {
-            var elems = new List<object>();
-            foreach (object? e in seq) { if (e != null) elems.Add(e); if (elems.Count >= 500) break; }
-
-            var rows = elems.Select(e => (elem: e, item: FindItem(e), weight: FindWeight(e))).ToList();
-            if (rows.Any(r => r.item != null))
-            {
-                double total = rows.Sum(r => r.weight ?? 0);
-                foreach (var r in rows)
-                {
-                    double s = total > 0 ? share * (r.weight ?? 0) / total : share;   // no weights: guaranteed rewards
-                    if (r.item != null) st.Result[r.item] = st.Result.GetValueOrDefault(r.item) + s;
-                    else Walk(r.elem, s, depth + 1, st);
-                }
-                return;
-            }
-            foreach (object e in elems) Walk(e, share, depth + 1, st);
-            return;
-        }
-
-        foreach (var (_, v) in Members(node)) if (v != null) Walk(v, share, depth + 1, st);
-    }
-
-    // For the log when no table is recognised: member names and types of the capability, three levels deep.
-    static string Shape(object root)
-    {
-        var sb = new StringBuilder();
-        var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
-        int lines = 0;
-        void Go(object o, int depth)
-        {
-            if (depth > 3 || lines > 120 || IsSkippedType(o.GetType()) || (!o.GetType().IsValueType && !seen.Add(o))) return;
-            foreach (var (n, v) in Members(o))
-            {
-                if (n.Contains("BackingField")) continue;
-                lines++;
-                sb.Append(' ', depth * 2 + 2).Append(n).Append(": ").Append(v?.GetType().Name ?? "null");
-                if (v is System.Collections.IEnumerable en && v is not string)
-                {
-                    int count = 0; object? first = null;
-                    foreach (object? e in en) { first ??= e; count++; if (count > 999) break; }
-                    sb.Append($" [{count} items, first: {first?.GetType().Name ?? "-"}]");
-                    sb.Append('\n');
-                    if (first != null) Go(first, depth + 1);
-                }
-                else
-                {
-                    sb.Append('\n');
-                    if (v != null && !v.GetType().IsPrimitive && v is not string) Go(v, depth + 1);
-                }
-            }
-        }
-        sb.Append(root.GetType().FullName).Append('\n');
-        Go(root, 0);
-        return sb.ToString();
-    }
-
     // ================= notifications =================
     void Notify(Item item, long qty, List<(Item item, long qty)> gained)
     {
         if (!_settings.ShowNotifications) return;
 
-        // Rarest first: smallest share of the drop table first; rewards not found in the table go last,
-        // then fewest dropped, then most valuable.
-        Dictionary<Item, double> shares = GetDropShares(item);
-        var ordered = gained
-            .OrderBy(g => shares.TryGetValue(g.item, out double s) ? s : double.MaxValue)
-            .ThenBy(g => g.qty)
-            .ThenByDescending(g => g.item.SellsFor.Quantity)
-            .ThenBy(g => g.item.Id)
-            .ToList();
-
+        // rarest first by the chest's own drop chances (DropTables), then fewest, then most valuable
+        var ordered = ItemText.RarestFirst(gained, reward => DropTables.ShareOf(item, reward));
         var top = ordered.Take(MaxShown).ToList();
         int more = ordered.Count - top.Count;
 
-        static string Name(Item it, long q) => $"{q:N0}x {it.DisplayName.GetPluralText((int)q)}";
-        string head = $"{Name(item, qty)} opened";
+        string head = $"{ItemText.Count(item, qty)} opened";
 
         // the game's Recent Events list: "5x Bird Nest opened" and the rarest finds with their icons
         if (_game != null && RecentEvents.Post(_game, Title, RecentEvents.Escape(head), item.Icon, top, more, _ctx.Log)) return;
@@ -522,11 +261,9 @@ public class MeowOpen : IMod
         // take the old tiles out now (not only at the end of the frame), so the window fits the new ones
         foreach (Node old in _grid.GetChildren()) { _grid.RemoveChild(old); old.QueueFree(); }
         UpdateDim();
-        if (_game == null || _bank == null) return;
+        if (_game == null) return;
 
-        // the locked items, in one pass over the bank (not one pass per tile)
-        var lockedItems = new HashSet<Item>(ReferenceEqualityComparer.Instance);
-        foreach (var st in _bank.Inventory.Stacks) if (st.IsLocked) lockedItems.Add(st.Item);
+        HashSet<Item> lockedItems = GameBank.LockedItems();   // one pass over the bank, not one per tile
 
         foreach (Item item in _openables)
         {
@@ -549,7 +286,7 @@ public class MeowOpen : IMod
                 {
                     if (!_settings.Items.Contains(captured.Id)) _settings.Items.Add(captured.Id);
                     SelectionChanged();
-                    _pending.Enqueue(captured);   // open what is already in the bank right away
+                    _pending.Add(captured);   // open what is already in the bank right away
                 }
                 else
                 {

@@ -35,14 +35,13 @@ public class MeowcoreMod : IMod
     // ================= frame loop =================
     void OnFrame()
     {
+        MainThread.Drain();                        // work handed over from the game's background threads
         if (++_frame % 30 != 0) return;
 
-        Game? now = GameAccess.CurrentGame;
-        if (now is not { IsSaveLoaded: true }) now = null;
-        if (!ReferenceEquals(now, _game))
+        if (GameSession.Tick())                    // a character opened or closed (mods were told)
         {
-            _game = now;
-            if (now == null) MeowcoreApi.CloseAll();   // back to the main menu
+            _game = GameSession.Current;
+            if (_game == null) MeowcoreApi.CloseAll();   // back to the main menu
         }
 
         if (_fallbackLayer != null && GodotObject.IsInstanceValid(_fallbackLayer))
