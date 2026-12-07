@@ -1,11 +1,15 @@
 # MeowCore mods for Melvor Idle 2
 
+![MeowCore](docs/meowcore-menu.png)
+
 Quality-of-life mods for Melvor Idle 2.
 
 - **MeowCore** (`MeowCore/`): the shared base. Adds a MeowCore entry to the top bar and a menu listing the
   installed MeowCore mods. Other mods build on it. Details: [MeowCore/README.md](MeowCore/README.md).
-- **Meow Open** (`MeowOpen/`): opens chests and other openable items automatically, inspired by SEMI Auto Open.
+- **Meow Open** (`MeowOpen/`): opens chests and other openable items automatically.
   Pick items in its window; locked stacks are never opened; optional "keep one of each".
+
+![Meow Open](docs/meow-open.png)
 
 ## Requirements
 
