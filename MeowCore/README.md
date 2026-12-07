@@ -1,9 +1,10 @@
-﻿# MeowCore
+# MeowCore
 
 Inspired by SEMI Core and its submods by Psycast and TehAlpacalypse; see Credits in the [root README](../README.md).
 
 The shared base for my Melvor Idle 2 mods. Feature mods (Meow Open, ...) reference it and plug into its menu.
-Needs the Astrolabe loader (it also works without the Astrolabe UI kit, in a plainer look).
+Works with the Astrolabe Loader or Melvor Mod Loader (see the [root README](../README.md)); without Astrolabe's UI kit
+the windows use a plainer look.
 
 ## What lives here
 
@@ -37,7 +38,7 @@ Put anything that more than one mod will use here.
    `Ui.Btn("Back", MeowcoreApi.ShowMenu)` to `win.Header`, and in `ShowMyWindow` call `MeowcoreApi.CloseMenu(); win.Open();`.
    The top-bar button closes every window made this way (each runs its `onClosed` once).
 4. Notices: `RecentEvents.Post(game, "My Mod", RecentEvents.Escape(text), icon, items, log: ctx.Log)`; if it returns
-   false, fall back to `Ui.Toast(...)`. The title is the source name in the Recent Events filter.
+   false, fall back to `Ui.Toast(...)`.
 5. Settings: `new CharacterSettings<MySettings>(ctx.Directory)` then `Load(game)` / `Save(game, s)`.
 
 ## Load order
@@ -46,25 +47,3 @@ Astrolabe loads every `mods\*\*.dll`, sorted by full path (case-insensitive), in
 resolve DLLs from every mod folder, and calls each mod's `OnLoad` as it goes. `mods\MeowCore` sorts before
 `mods\MeowOpen` ("meowc" < "meowo"). The API doesn't depend on that anyway: registrations made before Meowcore's
 `OnLoad` are kept, and log lines are held until it has started.
-
-## Building
-
-Close the game first (it locks the DLLs). Building a feature mod builds MeowCore first:
-
-```powershell
-cd "E:\SteamLibrary2\steamapps\common\Melvor Idle 2\mods\MeowOpen"
-dotnet build -c Release
-```
-
-MeowCore alone: `dotnet build -c Release` in `mods\MeowCore`.
-
-## Recent Events filter
-
-The game filters Recent Events by category (`EventLogEntryTypeEnum`): `EventLogManager.ToggleEventFilter`
-keeps a set of hidden categories, saved with the character, and every entry view hides itself while its
-category is in that set. Every entry posted through `RecentEvents.Post` uses MeowCore's own category number
-(`EventFilter.Category`, `1000 + FNV-1a("MeowCore") % 1,000,000`: stable, far from the game's eight).
-`EventFilter` copies the game's "Item Lost due to Bank Full" check box (`EventLogView.ItemLostBankFull`,
-`Duplicate(0)`: no signals; tooltip cleared), names it **MeowCore Notifications** and places it right below;
-ticking it calls `ToggleEventFilter`. So unticking hides all MeowCore entries already in the list as well as new
-ones, like the game's rows, per character. (The previous one-row-per-mod setting is carried over once.)
