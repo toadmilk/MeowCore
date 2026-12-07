@@ -29,6 +29,8 @@ public interface IWin
     Vector2? Anchor { get; }
     /// <summary>Move it so the middle of its top edge is at <paramref name="anchor"/>, kept on screen.</summary>
     void PlaceAt(Vector2 anchor);
+    /// <summary>An icon in the title bar, before the title (null takes it away).</summary>
+    void SetIcon(Texture2D? icon);
 }
 
 abstract class WinBase : IWin
@@ -51,6 +53,7 @@ abstract class WinBase : IWin
     public abstract void Recenter();
     public abstract Vector2? Anchor { get; }
     public abstract void PlaceAt(Vector2 anchor);
+    public abstract void SetIcon(Texture2D? icon);
     protected abstract void Show();
     protected abstract void Hide();
 
@@ -127,4 +130,5 @@ sealed class KitWin : WinBase
 
     public override Vector2? Anchor => _w.MeowAnchor;
     public override void PlaceAt(Vector2 anchor) => _w.MeowPlaceAt(anchor);
+    public override void SetIcon(Texture2D? icon) => _w.MeowIcon(icon);
 }

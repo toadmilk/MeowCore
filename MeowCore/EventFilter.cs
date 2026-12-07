@@ -22,7 +22,7 @@ namespace Meowcore;
 public static class EventFilter
 {
     /// <summary>The row's text.</summary>
-    public const string RowText = "MeowCore Notifications";
+    public const string RowText = "Meow Core Notifications";
     const string RowName = "MeowcoreFilter";
 
     static Node? s_view;           // the game's EventLogView, found once

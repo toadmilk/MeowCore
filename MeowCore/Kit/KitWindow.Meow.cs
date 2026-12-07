@@ -54,4 +54,26 @@ sealed partial class KitWindow
         _placed = false;
         if (Visible) Center();
     }
+
+    TextureRect? _meowIcon;
+
+    /// <summary>An icon in the title ribbon, before the title (null takes it away).</summary>
+    internal void MeowIcon(Texture2D? icon)
+    {
+        if (_meowIcon == null || !GodotObject.IsInstanceValid(_meowIcon))
+        {
+            if (_title.GetParent() is not HBoxContainer row) return;
+            _meowIcon = new TextureRect
+            {
+                CustomMinimumSize = new Vector2(28, 28), MouseFilter = Control.MouseFilterEnum.Ignore,
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            };
+            row.AddThemeConstantOverride("separation", 8);
+            row.AddChild(_meowIcon);
+            row.MoveChild(_meowIcon, 0);
+        }
+        _meowIcon.Texture = icon;
+        _meowIcon.Visible = icon != null;
+    }
 }

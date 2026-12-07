@@ -200,6 +200,7 @@ public class MeowOpen : IMod
     void BuildWindow()
     {
         IWin win = Ui.MakeWindow(Title, 0, OnWindowClosed);   // width follows the grid
+        win.SetIcon(FirstOpenableIcon());
         _win = win;
         Button back = Ui.Btn("Back", MeowcoreApi.ShowMenu);
         win.Header.AddChild(back);

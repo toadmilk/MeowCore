@@ -71,7 +71,7 @@ public class MeowcoreMod : IMod
         if (_game == null) return;
         Vector2? from = recenter ? null : MeowcoreApi.OpenAnchor();
         MeowcoreApi.CloseAll();                    // a feature window that is open closes (and saves)
-        if (_menu is not { Valid: true }) _menu = Ui.MakeWindow("MeowCore", 550, subtitle: "Inspired by Semi");
+        if (_menu is not { Valid: true }) { _menu = Ui.MakeWindow("Meow Core", 550, subtitle: "Inspired by Semi"); _menu.SetIcon(CatIcon()); }
         BuildMenu(_menu);
         if (recenter) _menu.Recenter();
         WinBase.NextAnchor = from;
@@ -92,7 +92,7 @@ public class MeowcoreMod : IMod
         body.AddThemeConstantOverride("separation", 10);
 
         if (MeowcoreApi.Features.Count == 0)
-            body.AddChild(Ui.Dim("No MeowCore mods are installed."));
+            body.AddChild(Ui.Dim("No Meow Core mods are installed."));
 
         foreach (MeowcoreApi.Feature f in MeowcoreApi.Features)
         {
@@ -241,11 +241,11 @@ public class MeowcoreMod : IMod
                 switch (n)
                 {
                     case Label l when string.Equals(l.Text.Trim(), "Guide", StringComparison.OrdinalIgnoreCase):
-                        l.Text = "MeowCore"; labels++; copyLabel ??= l; break;
+                        l.Text = "Meow Core"; labels++; copyLabel ??= l; break;
                     case Button b when string.Equals(b.Text.Trim(), "Guide", StringComparison.OrdinalIgnoreCase):
-                        b.Text = "MeowCore"; labels++; break;
+                        b.Text = "Meow Core"; labels++; break;
                 }
-                if (n is Control c) { c.TooltipText = c.TooltipText.Length > 0 ? "MeowCore" : ""; }
+                if (n is Control c) { c.TooltipText = c.TooltipText.Length > 0 ? "Meow Core" : ""; }
             }
             // the icon: the TextureRect showing the guide book, else the first TextureRect with a texture
             TextureRect? iconRect = AllNodes(copy).OfType<TextureRect>().FirstOrDefault(t => t.Texture?.ResourcePath.Contains("GuideBook", StringComparison.OrdinalIgnoreCase) == true)
@@ -346,7 +346,7 @@ public class MeowcoreMod : IMod
         KeepState? k = _keep;
         if (k?.Copy == null) return;
         if (!GodotObject.IsInstanceValid(k.Copy)) { _keep = null; return; }
-        if (k.Label != null && GodotObject.IsInstanceValid(k.Label) && k.Label.Text != "MeowCore") k.Label.Text = "MeowCore";
+        if (k.Label != null && GodotObject.IsInstanceValid(k.Label) && k.Label.Text != "Meow Core") k.Label.Text = "Meow Core";
         if (k.Icon != null && k.IconTexture != null && GodotObject.IsInstanceValid(k.Icon) && k.Icon.Texture != k.IconTexture) k.Icon.Texture = k.IconTexture;
 
         if (++k.Ticks != 3) return;
@@ -454,7 +454,7 @@ public class MeowcoreMod : IMod
     // A clear button over the whole entry, so a copy that is not itself a button can be clicked.
     Button AddOverlay(Control over)
     {
-        var btn = new Button { Name = "MeowcoreClick", Flat = true, TooltipText = "MeowCore", FocusMode = Control.FocusModeEnum.None };
+        var btn = new Button { Name = "MeowcoreClick", Flat = true, TooltipText = "Meow Core", FocusMode = Control.FocusModeEnum.None };
         btn.AddThemeStyleboxOverride("normal", new StyleBoxEmpty());
         btn.AddThemeStyleboxOverride("hover", new StyleBoxEmpty());
         btn.AddThemeStyleboxOverride("pressed", new StyleBoxEmpty());
@@ -501,7 +501,7 @@ public class MeowcoreMod : IMod
     {
         var btn = new Button
         {
-            Name = "MeowcoreEntry", Flat = true, TooltipText = "MeowCore",
+            Name = "MeowcoreEntry", Flat = true, TooltipText = "Meow Core",
             CustomMinimumSize = new Vector2(guideEntry != null ? 64 : 100, guideEntry?.Size.Y ?? 44),
         };
         if (guideEntry != null) { btn.SizeFlagsVertical = guideEntry.SizeFlagsVertical; btn.SizeFlagsHorizontal = guideEntry.SizeFlagsHorizontal; }
@@ -517,7 +517,7 @@ public class MeowcoreMod : IMod
         tex.SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter;
         box.AddChild(tex);
 
-        var label = new Label { Text = "MeowCore", HorizontalAlignment = HorizontalAlignment.Center, MouseFilter = Control.MouseFilterEnum.Ignore };
+        var label = new Label { Text = "Meow Core", HorizontalAlignment = HorizontalAlignment.Center, MouseFilter = Control.MouseFilterEnum.Ignore };
         if (guideLabel != null) CopyLabelStyle(guideLabel, label);
         box.AddChild(label);
 

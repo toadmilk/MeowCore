@@ -7,10 +7,8 @@ using GamesByMalcs.Melvor2.Components.Equipment;      // EquipmentCapability, We
 using GamesByMalcs.Melvor2.Components.ItemBurying;    // BuryCapability
 using GamesByMalcs.Melvor2.Components.ItemSales;      // ItemSaleComponent, ItemSoldEventArgs
 using GamesByMalcs.Melvor2.Components.Toolbelt;       // ToolbeltCapability
-using GamesByMalcs.Melvor2.CustomControls;           // HoldForActionButton (the bank's "Hold to ..." buttons)
 using GamesByMalcs.Melvor2.Data.Currencies;           // Currency
 using GamesByMalcs.Melvor2.Data.Items;                // Item and its capabilities
-using GamesByMalcs.Melvor2.Entities.Bank;             // SellItemOptions (the bank's Sell panel)
 using Godot;
 using MelvorModLoader;
 using Meowcore;
@@ -68,7 +66,6 @@ public class MeowSell : IMod
     readonly List<(BaseButton box, Func<bool> get)> _checks = new();
     readonly List<(OptionButton button, FilterDef def)> _filters = new();
 
-    BankShortcut? _shortcut;
 
     public void OnLoad(ModContext ctx)
     {
@@ -86,8 +83,6 @@ public class MeowSell : IMod
         };
         GameBank.StacksChanged += () => _gridDirty = true;
 
-        _shortcut = new BankShortcut(this);
-
         MeowcoreApi.RegisterFeature("meowsell", Title, "Automatically sell selected items when they enter your bank.",
             icon: () => _coinIcon,
             open: ShowWindow,
@@ -99,8 +94,6 @@ public class MeowSell : IMod
     {
         if (_game == null) return;
         _frame++;
-        if (_frame % 6 == 0) _shortcut?.Update();
-        if (_frame % 30 == 0) _shortcut?.Attach();
         if (_frame % 6 != 0 || GameAccess.IsComputingOffline) return;
         if (_pending.Count > 0 && !Paused) DrainPending();
         if (_gridDirty && _win is { Valid: true, Visible: true }) RefreshGrid();
@@ -129,7 +122,6 @@ public class MeowSell : IMod
         _pending.Clear();
         _gridDirty = false;
         _gridGame = null;
-        _shortcut?.Reset();
     }
 
     // Every item the bank's Sell panel would offer: all real items (placeholders left out), in the bank's
@@ -325,6 +317,7 @@ public class MeowSell : IMod
     void BuildWindow()
     {
         IWin win = Ui.MakeWindow(Title, 0, OnWindowClosed);
+        win.SetIcon(_coinIcon);
         _win = win;
         Button back = Ui.Btn("Back", MeowcoreApi.ShowMenu);
         win.Header.AddChild(back);
@@ -485,168 +478,5 @@ public class MeowSell : IMod
         if (_search != null && GodotObject.IsInstanceValid(_search)) _search.Text = "";
         foreach (var (button, _) in _filters) if (GodotObject.IsInstanceValid(button)) button.Selected = 0;
         ApplyFilters();
-    }
-
-    // ================= bank shortcut =================
-    /// <summary>
-    /// An "Add to Meow Sell" / "Remove from Meow Sell" button inside the bank's own Sell Item box (SellItemOptions),
-    /// as its last row, for the item selected in the bank. Being inside the box, it shows and hides with it. Like the
-    /// box's Sell button it is disabled for a locked item (unless that item is already on the list: then it removes it).
-    /// </summary>
-    sealed class BankShortcut
-    {
-        const string NodeName = "MeowSellShortcut";
-        readonly MeowSell _mod;
-        Control? _panel;     // the game's SellItemOptions
-        Button? _button;
-        int _misses;
-        bool _logged, _errorLogged;
-
-        public BankShortcut(MeowSell mod) => _mod = mod;
-
-        public void Reset()
-        {
-            if (_button != null && GodotObject.IsInstanceValid(_button)) _button.Visible = false;
-        }
-
-        // Every 30 frames: find the Sell panel (rarely, while it isn't there) and add the button once.
-        public void Attach()
-        {
-            try
-            {
-                if (_button != null && GodotObject.IsInstanceValid(_button) && _button.IsInsideTree()) return;
-                _button = null;
-                if (_panel == null || !GodotObject.IsInstanceValid(_panel) || !_panel.IsInsideTree())
-                {
-                    _panel = null;
-                    if (_misses++ % 4 != 0) return;
-                    _panel = GameAccess.FindNode<SellItemOptions>(Ui.Tree.Root);
-                    if (_panel == null) return;
-                    _misses = 0;
-                }
-                // the earlier version put the button under the box: take that one away
-                if (_panel.GetParent()?.GetNodeOrNull(NodeName) is Node old) { old.GetParent().RemoveChild(old); old.QueueFree(); }
-
-                // the box's own column of rows (title, quantity, sell), else the box itself
-                Node rows = FirstColumn(_panel, 0) ?? (Node)_panel;
-                if (rows.GetNodeOrNull(NodeName) is Button existing) { _button = existing; _text = ""; return; }
-                Button b = MakeHoldButton(_panel) ?? MakePlainButton();
-                b.Name = NodeName;
-                b.Visible = false;
-                rows.AddChild(b);
-                _button = b;
-                _text = "";
-                if (!_logged) { _logged = true; _mod._ctx.Log($"Bank shortcut added in {rows.GetPath()}"); }
-            }
-            catch (Exception ex)
-            {
-                if (!_errorLogged) { _errorLogged = true; _mod._ctx.Log($"Bank shortcut: could not add the button ({ex.GetBaseException().Message})."); }
-                _panel = null;
-                _button = null;
-            }
-        }
-
-        string _text = "";   // the action the button shows now ("Add to Meow Sell" / "Remove from Meow Sell")
-
-        // A copy of the box's own "Hold to Sell Items" button (the game's HoldForActionButton): same look, and
-        // the same hold-to-confirm, which follows the game's own press-and-hold setting. Copied without its signal
-        // connections, so holding it only does our action (FireAction).
-        HoldForActionButton? MakeHoldButton(Node box)
-        {
-            try
-            {
-                if (FindHold(box, 0) is not { } template) return null;
-                const int flags = (int)(Node.DuplicateFlags.Groups | Node.DuplicateFlags.Scripts | Node.DuplicateFlags.UseInstantiation);
-                if (template.Duplicate(flags) is not HoldForActionButton copy) return null;
-                copy.TooltipText = "";
-                copy.Disabled = false;
-                copy.Modulate = Colors.White;   // our own disabled look comes from Disabled (see Update)
-                copy.SizeFlagsHorizontal = Control.SizeFlags.ShrinkEnd;   // right-aligned, like the Sell button
-                copy.FireAction += (_, _) => Pressed();
-                return copy;
-            }
-            catch (Exception ex)
-            {
-                _mod._ctx.Log($"Bank shortcut: could not copy the Sell button ({ex.GetBaseException().Message}); using a plain one.");
-                return null;
-            }
-        }
-
-        static HoldForActionButton? FindHold(Node n, int depth)
-        {
-            if (depth > 5) return null;
-            foreach (Node c in n.GetChildren())
-            {
-                if (c is HoldForActionButton h && c.Name != NodeName) return h;
-                if (FindHold(c, depth + 1) is { } deeper) return deeper;
-            }
-            return null;
-        }
-
-        // Fallback: a kit button (one press, no hold).
-        Button MakePlainButton()
-        {
-            Button b = Ui.Btn("Add to Meow Sell", Pressed);
-            Ui.UseKitTheme(b);
-            b.SizeFlagsHorizontal = Control.SizeFlags.ShrinkEnd;
-            return b;
-        }
-
-        void ShowText(string action)
-        {
-            if (_button == null || action == _text) return;
-            _text = action;
-            if (_button is HoldForActionButton h)
-            {
-                h.HoldActionText = "Hold to " + action;
-                h.PressActionText = action;
-                h.Call("UpdateText");   // the game's own refresh of the shown text
-            }
-            else _button.Text = action;
-        }
-
-        // The first VBoxContainer inside the box (a few levels down at most).
-        static VBoxContainer? FirstColumn(Node n, int depth)
-        {
-            if (depth > 3) return null;
-            foreach (Node c in n.GetChildren())
-                if (c is VBoxContainer v) return v;
-            foreach (Node c in n.GetChildren())
-                if (FirstColumn(c, depth + 1) is { } deeper) return deeper;
-            return null;
-        }
-
-        // Every 6 frames: follow the selected item (the box itself shows and hides the button with it).
-        public void Update()
-        {
-            if (_button == null || !GodotObject.IsInstanceValid(_button)) return;
-            Item? item = SelectedItem();
-            bool show = item != null;
-            if (_button.Visible != show) _button.Visible = show;
-            if (!show) return;
-            bool selected = _mod.IsSelected(item!);
-            ShowText(selected ? "Remove from Meow Sell" : "Add to Meow Sell");
-            // like the game's Sell button: a locked item can't be added (one already added can still be removed)
-            bool disabled = !selected && GameBank.IsLocked(item!);
-            if (_button.Disabled != disabled) _button.Disabled = disabled;
-        }
-
-        static Item? SelectedItem()
-        {
-            var inv = GameBank.Entity?.Inventory;
-            if (inv == null) return null;
-            var stack = inv.GetFirstSelectedItemStack();
-            return stack == null || stack.IsPlaceholder ? null : stack.Item;
-        }
-
-        void Pressed()
-        {
-            if (SelectedItem() is not { } item || _mod._game == null) return;
-            bool add = !_mod.IsSelected(item);
-            if (add && GameBank.IsLocked(item)) return;   // locked: can't be added
-            _mod.SetSelected(item, add);
-            _mod.SaveSettings();
-            Update();
-        }
     }
 }
