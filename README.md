@@ -1,4 +1,4 @@
-# Meow mods for Melvor Idle 2
+﻿# Meow mods for Melvor Idle 2
 
 Quality-of-life mods for Melvor Idle 2.
 
@@ -30,4 +30,4 @@ Built DLLs and per-character settings (`settings.json`) are not in the repositor
 ## Credits
 
 Inspired by **SEMI** (Scripting Engine for Melvor Idle). Huge thanks to **Psycast** and **TehAlpacalypse** for
-creating SEMI Core and all of its submods, which these mods are modelled on.
+creating SEMI Core and all of its submods, which these mods are modelled on. Meow Open is a port of SEMI's Auto Open.

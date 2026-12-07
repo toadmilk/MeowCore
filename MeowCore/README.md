@@ -1,4 +1,6 @@
-# MeowCore
+﻿# MeowCore
+
+Inspired by SEMI Core and its submods by Psycast and TehAlpacalypse; see Credits in the [root README](../README.md).
 
 The shared base for my Melvor Idle 2 mods. Feature mods (Meow Open, ...) reference it and plug into its menu.
 Needs the Astrolabe loader (it also works without the Astrolabe UI kit, in a plainer look).
