@@ -1,4 +1,4 @@
-﻿# MeowCore mods for Melvor Idle 2
+# MeowCore mods for Melvor Idle 2
 
 Quality-of-life mods for Melvor Idle 2.
 
@@ -19,4 +19,6 @@ Both work; Astrolabe is slightly better.
 Inspired by **SEMI** (Scripting Engine for Melvor Idle). Huge thanks to **Psycast** and **TehAlpacalypse** for
 creating SEMI Core and all of its submods, which these mods are modelled on.
 
-I also worked on SEMI's auto farming. Specifically for the Into the Abyss Expansion.
+I also worked on SEMI's auto farming. Specifically on the Into the Abyss Expansion update for it.
+
+The windows and buttons use the **Astrolabe UI** kit from the [Astrolabe Loader](https://github.com/Astrolabe-Melvor/loader). Thanks to **Elocrypt** for making Astrolabe.
