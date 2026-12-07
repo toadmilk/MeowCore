@@ -1,0 +1,103 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Godot;
+
+namespace Meowcore;
+
+/// <summary>
+/// What feature mods use to plug into Meowcore. Call it from your mod's OnLoad (any order: registrations made
+/// before Meowcore has started are kept and shown once it has).
+/// <code>
+/// MeowcoreApi.RegisterFeature("meowopen", "Meow Open", "Automatically open chests.",
+///     icon: () => someItem?.Icon, open: ShowMyWindow, status: () => enabled ? "On" : "Off");
+/// </code>
+/// </summary>
+public static class MeowcoreApi
+{
+    /// <summary>A feature listed in the Meowcore menu.</summary>
+    public sealed record Feature(string Id, string Title, string Hint, Func<Texture2D?>? Icon, Action Open, Func<string>? Status);
+
+    static readonly List<Feature> s_features = new();
+    static readonly List<IWin> s_windows = new();
+    static readonly List<string> s_sources = new();
+    static readonly List<string> s_earlyLog = new();
+    static MeowcoreMod? s_mod;
+
+    /// <summary>Raised (main thread) when a feature registers, so the menu can refresh.</summary>
+    public static event Action? FeaturesChanged;
+
+    public static IReadOnlyList<Feature> Features => s_features;
+
+    /// <summary>
+    /// Lists a feature in the Meowcore menu: an entry with <paramref name="icon"/> and <paramref name="title"/>
+    /// that runs <paramref name="open"/>, the <paramref name="hint"/> under it, and <paramref name="status"/>
+    /// (asked each time the menu opens). Registering the same id again replaces the entry.
+    /// The title also names the feature's Recent Events entries in the event filter.
+    /// </summary>
+    public static void RegisterFeature(string id, string title, string hint, Func<Texture2D?>? icon, Action open, Func<string>? status = null)
+    {
+        s_features.RemoveAll(f => f.Id == id);
+        s_features.Add(new Feature(id, title, hint, icon, open, status));
+        NoteEventSource(title);
+        FeaturesChanged?.Invoke();
+    }
+
+    /// <summary>Meowcore's folder (mods\Meowcore): its settings live here.</summary>
+    public static string Directory => Path.GetDirectoryName(typeof(MeowcoreApi).Assembly.Location) ?? ".";
+
+    /// <summary>Writes "[Meowcore] message" to the loader log.</summary>
+    public static void Log(string message)
+    {
+        if (s_mod != null) s_mod.Log(message);
+        else lock (s_earlyLog) s_earlyLog.Add(message);
+    }
+
+    // ---- windows ----
+    /// <summary>Opens the Meowcore menu (closing any open mod window). Use it for a "Back" button.</summary>
+    public static void ShowMenu() => s_mod?.ShowMenu();
+
+    /// <summary>Closes the Meowcore menu only.</summary>
+    public static void CloseMenu() => s_mod?.CloseMenu();
+
+    /// <summary>Closes every window made by <see cref="Ui.MakeWindow"/> (each runs its onClosed).</summary>
+    public static void CloseAll()
+    {
+        foreach (IWin w in OpenWindows().ToList()) w.Close();
+    }
+
+    /// <summary>True while any window made by <see cref="Ui.MakeWindow"/> is showing.</summary>
+    public static bool AnyOpen => OpenWindows().Any();
+
+    static IEnumerable<IWin> OpenWindows() => s_windows.Where(w => w.Valid && w.Visible);
+
+    // Where the open MeowCore window is (middle of its top edge), if one is open.
+    internal static Vector2? OpenAnchor() => OpenWindows().Select(w => w.Anchor).FirstOrDefault(a => a != null);
+
+    internal static void Track(IWin w)
+    {
+        s_windows.RemoveAll(x => !x.Valid);
+        s_windows.Add(w);
+    }
+
+    // ---- Recent Events sources (for the filter) ----
+    internal static void NoteEventSource(string source)
+    {
+        if (!string.IsNullOrEmpty(source) && !s_sources.Contains(source)) s_sources.Add(source);
+    }
+
+    /// <summary>Every source that posted (or may post) to Recent Events through Meowcore.</summary>
+    public static IReadOnlyList<string> EventSources => s_sources;
+
+    // ---- start-up ----
+    internal static void Started(MeowcoreMod mod)
+    {
+        s_mod = mod;
+        lock (s_earlyLog)
+        {
+            foreach (string m in s_earlyLog) mod.Log(m);
+            s_earlyLog.Clear();
+        }
+    }
+}

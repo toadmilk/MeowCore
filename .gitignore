@@ -1,0 +1,14 @@
+# build output (dotnet build writes straight into these folders)
+obj/
+bin/
+*.dll
+*.pdb
+MeowCore/MeowCore.xml
+
+# per-player data, not source
+settings.json
+
+# Astrolabe loader's own files in the mods folder
+keys.json
+loader-state.json
+windows.json
