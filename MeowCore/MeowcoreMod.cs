@@ -100,13 +100,14 @@ public class MeowcoreMod : IMod
             col.AddThemeConstantOverride("separation", 6);
 
             MeowcoreApi.Feature feature = f;
+            bool on = SafeEnabled(f) ?? true;   // green while the feature is on, grey while it is off
             Button open = Ui.Btn(f.Title, () =>
             {
                 WinBase.NextAnchor = _menu?.Anchor;   // the feature's window opens where the menu is
                 CloseMenu();
                 try { feature.Open(); }
                 finally { WinBase.NextAnchor = null; }
-            }, action: true);
+            }, action: on);
             open.TooltipText = "";   // no hover popup
             open.Icon = SafeIcon(f);
             open.ExpandIcon = false;
@@ -147,6 +148,12 @@ public class MeowcoreMod : IMod
     {
         try { return f.Status?.Invoke(); }
         catch (Exception ex) { Log($"{f.Title}: status failed ({ex.Message})"); return null; }
+    }
+
+    bool? SafeEnabled(MeowcoreApi.Feature f)
+    {
+        try { return f.Enabled?.Invoke(); }
+        catch (Exception ex) { Log($"{f.Title}: on/off failed ({ex.Message})"); return null; }
     }
 
     // ================= the cat icon =================

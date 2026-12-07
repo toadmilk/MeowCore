@@ -62,9 +62,13 @@ public static class RecentEvents
     public static string Count(Item item, long qty) => $"[b]{qty:N0}x[/b] {Escape(ItemText.Name(item, qty))}";
 
     /// <summary>The item's icon inline, sized like the game's own entries ("" if it has none).</summary>
-    public static string ItemIcon(Item item)
+    public static string ItemIcon(Item item) => Icon(item.Icon);
+
+    /// <summary>Any texture inline (a currency's icon, say), sized like the game's own entries ("" if null or
+    /// not loaded from a file).</summary>
+    public static string Icon(Texture2D? texture)
     {
-        string? path = item.Icon?.ResourcePath;
+        string? path = texture?.ResourcePath;
         return string.IsNullOrEmpty(path) ? "" : $"[img height=1.25em]{path}[/img] ";
     }
 

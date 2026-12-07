@@ -17,7 +17,7 @@ namespace Meowcore;
 public static class MeowcoreApi
 {
     /// <summary>A feature listed in the Meowcore menu.</summary>
-    public sealed record Feature(string Id, string Title, string Hint, Func<Texture2D?>? Icon, Action Open, Func<string>? Status);
+    public sealed record Feature(string Id, string Title, string Hint, Func<Texture2D?>? Icon, Action Open, Func<string>? Status, Func<bool>? Enabled = null);
 
     static readonly List<Feature> s_features = new();
     static readonly List<IWin> s_windows = new();
@@ -33,13 +33,15 @@ public static class MeowcoreApi
     /// <summary>
     /// Lists a feature in the Meowcore menu: an entry with <paramref name="icon"/> and <paramref name="title"/>
     /// that runs <paramref name="open"/>, the <paramref name="hint"/> under it, and <paramref name="status"/>
-    /// (asked each time the menu opens). Registering the same id again replaces the entry.
+    /// (asked each time the menu opens). With <paramref name="enabled"/> the entry is green while the feature is
+    /// on and grey while it is off (asked each time the menu opens). Registering the same id again replaces the entry.
     /// The title also names the feature's Recent Events entries in the event filter.
     /// </summary>
-    public static void RegisterFeature(string id, string title, string hint, Func<Texture2D?>? icon, Action open, Func<string>? status = null)
+    public static void RegisterFeature(string id, string title, string hint, Func<Texture2D?>? icon, Action open,
+                                       Func<string>? status = null, Func<bool>? enabled = null)
     {
         s_features.RemoveAll(f => f.Id == id);
-        s_features.Add(new Feature(id, title, hint, icon, open, status));
+        s_features.Add(new Feature(id, title, hint, icon, open, status, enabled));
         NoteEventSource(title);
         FeaturesChanged?.Invoke();
     }

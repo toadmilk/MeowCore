@@ -2,9 +2,9 @@
 
 Inspired by SEMI Core and its submods by Psycast and TehAlpacalypse; see Credits in the [root README](../README.md).
 
-The shared base for my Melvor Idle 2 mods. Feature mods (Meow Open, ...) reference it and plug into its menu.
-Works with the Astrolabe Loader or Melvor Mod Loader (see the [root README](../README.md)); without Astrolabe's UI kit
-the windows use a plainer look.
+The shared base for my Melvor Idle 2 mods. Feature mods (Meow Open, Meow Sell, ...) reference it and plug into its menu.
+Works with the Astrolabe Loader or Melvor Mod Loader (see the [root README](../README.md)), with the same look on both:
+Astrolabe's UI kit is compiled into MeowCore (see `Kit/`), the way Astrolabe's own mods carry it.
 
 ## What lives here
 
@@ -12,9 +12,10 @@ the windows use a plainer look.
 |---|---|
 | `MeowcoreMod.cs` | The mod itself: the **MeowCore** entry in the game's top bar (a copy of the Guide entry with the game's cat icon) and the **MeowCore menu**: one card per registered feature. |
 | `MeowcoreApi.cs` | What feature mods call: `RegisterFeature`, `ShowMenu` (for a Back button), `CloseMenu`, `CloseAll`, `Log`. |
-| `Ui/Kit.cs` | `AKit`: the Astrolabe UI kit (internal to the loader) reached by reflection: `Box`, `Tex`, `Btn`, `Check`, `Heading`, `Hint`, `Icon`, `Rarity`, `Theme`, texture paths. |
-| `Ui/Windows.cs` | `IWin` and the two window kinds (kit window / plain modal). Fixed size: no resize grip, no scroll bar. |
-| `Ui/Ui.cs` | `Ui.MakeWindow`, controls (`Btn`, `Check`, `Heading`, `Hint`, `Dim`, `Indent`, `Icon`), `StyleToggle` (green-when-on tiles), `LockBadge`, `Toast`, `PanelStyle`, `Palette`. |
+| `Kit/` | The [Astrolabe UI kit](https://github.com/Astrolabe-Melvor/loader/tree/main/Kit) by Elocrypt (MIT, see `Kit/LICENSE`), copied unchanged from commit `448b8ec`: `using Astrolabe.UI;` gives `Kit` (theme, `Btn`, `Check`, `Label`, `Box`, ...) and `KitWindow`. To update it, replace those files with a newer copy. `KitWindow.Meow.cs` is ours: the few window extras MeowCore needs (fixed size, placing). |
+| `Ui/Windows.cs` | `IWin`: the kit window, always fitted to its content (no resize grip, no scroll bar). |
+| `Ui/Ui.cs` | `Ui.MakeWindow`, controls (`Btn`, `Check`, `Number`, `Heading`, `Hint`, `Dim`, `Indent`, `Icon`), `StyleToggle` (green-when-on tiles), `LockBadge`, `Toast`. |
+| `Ui/ItemGrid.cs` | `ItemGrid`: the green on/off item tiles with lock badges, built once and then only refreshed or filtered (`SetItems`, `Refresh`, `Filter`, `Dimmed`, `Scrolled(rows)` for long lists). |
 | `RecentEvents.cs` | `RecentEvents.Post(game, title, text, icon, items, more, log)`: an entry in the game's Recent Events list, with item icons, in MeowCore's filter category. |
 | `EventFilter.cs` | Adds the **MeowCore Notifications** row to the game's own Recent Events **Event Filtering** list, under "Item Lost due to Bank Full". |
 | `Game/GameSession.cs` | `GameSession.Current`, `Opened` / `Closed` events: MeowCore notices a character opening or closing once and tells every mod. |
@@ -37,7 +38,8 @@ Put anything that more than one mod will use here.
 2. In `OnLoad`:
    ```csharp
    MeowcoreApi.RegisterFeature("mymod", "My Mod", "One line about what it does.",
-       icon: () => someTexture, open: ShowMyWindow, status: () => "On");
+       icon: () => someTexture, open: ShowMyWindow, enabled: () => settings.Enabled);
+   // enabled: the menu entry is green while on, grey while off (optional; status: () => "..." adds a dim line)
    ```
 3. Windows: `IWin win = Ui.MakeWindow("My Mod", 0, onClosed: Save);` then fill `win.Body`, add
    `Ui.Btn("Back", MeowcoreApi.ShowMenu)` to `win.Header`, and in `ShowMyWindow` call `MeowcoreApi.CloseMenu(); win.Open();`.
@@ -53,5 +55,5 @@ Put anything that more than one mod will use here.
 
 Astrolabe loads every `mods\*\*.dll`, sorted by full path (case-insensitive), into one shared load context that can
 resolve DLLs from every mod folder, and calls each mod's `OnLoad` as it goes. `mods\MeowCore` sorts before
-`mods\MeowOpen` ("meowc" < "meowo"). The API doesn't depend on that anyway: registrations made before Meowcore's
+`mods\MeowOpen` and `mods\MeowSell` ("meowc" < "meowo" < "meows"). The API doesn't depend on that anyway: registrations made before Meowcore's
 `OnLoad` are kept, and log lines are held until it has started.

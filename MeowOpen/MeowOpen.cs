@@ -11,10 +11,11 @@ using Meowcore;
 namespace MeowOpen;
 
 /// <summary>
-/// Meow Open: inspired by "SEMI Auto Open". Selected openable items are opened automatically as they reach the bank
+/// Meow Open: selected openable items are opened automatically as they reach the bank
 /// (and when their stack is unlocked); locked stacks never are. Lives in the MeowCore menu (needs mods\MeowCore).
 /// The character lifecycle, the bank and its events, and item wording come from MeowCore
-/// (GameSession, GameBank, MainThread, ItemText, DropTables).
+/// (GameSession, GameBank, MainThread, ItemText, DropTables), and the tile grid from MeowCore's ItemGrid.
+/// Items are opened with the bank's own ItemOpeningComponent.OpenItem, the call the game's Open button makes.
 /// </summary>
 public class MeowOpen : IMod
 {
@@ -28,7 +29,7 @@ public class MeowOpen : IMod
     }
 
     const string Title = "Meow Open";
-    const int GridColumns = 10, TileSize = 64, TileGap = 6;
+    const int GridColumns = 10;
     const int MaxShown = 5;   // rarest items listed in a notification
 
     ModContext _ctx = null!;
@@ -49,7 +50,8 @@ public class MeowOpen : IMod
 
     // ui
     IWin? _win;
-    GridContainer? _grid;
+    ItemGrid? _grid;
+    Game? _gridGame;   // the character the grid's tiles were built for
     readonly List<(BaseButton box, Func<bool> get)> _checks = new();
 
     public void OnLoad(ModContext ctx)
@@ -73,7 +75,7 @@ public class MeowOpen : IMod
         MeowcoreApi.RegisterFeature("meowopen", Title, "Automatically open chests and other openable items.",
             icon: FirstOpenableIcon,
             open: ShowWindow,
-            status: () => _game == null ? "" : _settings.Enabled ? "Auto open is on." : "Auto open is off.");
+            enabled: () => _settings.Enabled);   // the menu entry is green while auto open is on, grey while off
     }
 
     // ================= frame loop =================
@@ -104,6 +106,7 @@ public class MeowOpen : IMod
         _openables = new();
         _pending.Clear();
         _gridDirty = false;
+        _gridGame = null;
     }
 
     // ================= core: open items =================
@@ -211,21 +214,20 @@ public class MeowOpen : IMod
         body.AddChild(Ui.Indent(top, 8));   // a little in from the window's left edge
         top.AddChild(MakeCheck("Auto open", () => _settings.Enabled, SetEnabled));
         top.AddChild(MakeCheck("Keep one of each", () => _settings.KeepOne, v => { _settings.KeepOne = v; SaveSettings(); }));
-        top.AddChild(MakeCheck("Show open notifications", () => _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); }));
+        top.AddChild(MakeCheck("Show notifications", () => _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); }));
 
 
         // the grid sits straight in the body: no scrolling, the window fits it
-        _grid = new GridContainer { Columns = GridColumns, SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin };
-        _grid.AddThemeConstantOverride("h_separation", TileGap);
-        _grid.AddThemeConstantOverride("v_separation", TileGap);
-        body.AddChild(_grid);
+        _grid = new ItemGrid(GridColumns, IsSelected, OnTileToggled);
+        _gridGame = null;
+        body.AddChild(_grid.Root);
 
         var actions = new HBoxContainer();
         actions.AddThemeConstantOverride("separation", 6);
         body.AddChild(actions);
         actions.AddChild(Ui.Btn("Select all", () => SetAll(true)));
         actions.AddChild(Ui.Btn("Clear", () => SetAll(false)));
-        Label note = Ui.Dim("Locked items are never opened.");
+        Label note = Ui.Dim("Locked items can't be added or opened.");
         note.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         note.HorizontalAlignment = HorizontalAlignment.Right;
         actions.AddChild(note);
@@ -250,60 +252,50 @@ public class MeowOpen : IMod
 
     void UpdateDim()
     {
-        if (_grid != null && GodotObject.IsInstanceValid(_grid))
-            _grid.Modulate = new Color(1, 1, 1, _settings.Enabled ? 1f : 0.6f);
+        if (_grid != null) _grid.Dimmed = !_settings.Enabled;
     }
 
+    // Bring the tiles up to date (built once per character; after that only their state changes).
     void RebuildGrid()
     {
         _gridDirty = false;
-        if (_grid == null || !GodotObject.IsInstanceValid(_grid)) return;
-        // take the old tiles out now (not only at the end of the frame), so the window fits the new ones
-        foreach (Node old in _grid.GetChildren()) { _grid.RemoveChild(old); old.QueueFree(); }
-        UpdateDim();
-        if (_game == null) return;
-
-        HashSet<Item> lockedItems = GameBank.LockedItems();   // one pass over the bank, not one per tile
-
-        foreach (Item item in _openables)
+        if (_grid == null || _game == null) return;
+        if (!ReferenceEquals(_gridGame, _game))
         {
-            Item captured = item;
-            bool locked = lockedItems.Contains(item);
+            _gridGame = _game;
+            _grid.SetItems(_openables);
+        }
+        else _grid.Refresh();
+        UpdateDim();
+    }
 
-            var tile = new Button
-            {
-                Icon = item.Icon, ExpandIcon = true, IconAlignment = HorizontalAlignment.Center,
-                ToggleMode = true, ButtonPressed = IsSelected(item),
-                CustomMinimumSize = new Vector2(TileSize, TileSize),
-            };
-            tile.AddThemeConstantOverride("icon_max_width", 44);
-            Ui.StyleToggle(tile);
-            if (locked) tile.Modulate = new Color(0.85f, 0.85f, 0.85f);
-
-            tile.Toggled += on =>
-            {
-                if (on)
-                {
-                    if (!_settings.Items.Contains(captured.Id)) _settings.Items.Add(captured.Id);
-                    SelectionChanged();
-                    _pending.Add(captured);   // open what is already in the bank right away
-                }
-                else
-                {
-                    _settings.Items.Remove(captured.Id);
-                    SelectionChanged();
-                }
-            };
-
-            if (locked) tile.AddChild(Ui.LockBadge());
-            _grid.AddChild(tile);
+    // A locked item can't be ticked (the game won't open it either); one already ticked can still be unticked.
+    void OnTileToggled(Item item, bool on)
+    {
+        if (on && GameBank.IsLocked(item))
+        {
+            _grid?.Refresh();   // put the tile back to off
+            return;
+        }
+        if (on)
+        {
+            if (!_settings.Items.Contains(item.Id)) _settings.Items.Add(item.Id);
+            SelectionChanged();
+            _pending.Add(item);   // open what is already in the bank right away
+        }
+        else
+        {
+            _settings.Items.Remove(item.Id);
+            SelectionChanged();
         }
     }
 
     void SetAll(bool on)
     {
         if (_game == null) return;
-        _settings.Items = on ? _openables.Select(i => i.Id).ToList() : new List<string>();
+        // "Select all" skips locked items (keeping any that were ticked before they were locked)
+        HashSet<Item> locked = GameBank.LockedItems();
+        _settings.Items = on ? _openables.Where(i => !locked.Contains(i) || IsSelected(i)).Select(i => i.Id).ToList() : new List<string>();
         SelectionChanged();
         if (on) QueueSelected();
         RebuildGrid();
