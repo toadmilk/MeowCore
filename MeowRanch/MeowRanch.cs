@@ -28,7 +28,31 @@ public class MeowRanch : IMod
         public bool AutoRepair { get; set; } = false;
         public int RepairBelow { get; set; } = 75;   // repair once an enclosure's maintenance drops below this %
         public bool AutoPet { get; set; } = false;
+        public ToolbeltSettings Toolbelt { get; set; } = new();   // ranching's toolbelt potion and utility slots
     }
+
+    static readonly ToolbeltLists.ListDef RanchPotions = new("Potions", "Potion",
+        new ToolbeltLists.Sort[]
+        {
+            new(ToolbeltLists.Custom, "Custom order", null),
+            new("doubling", "Doubling", "DoublingChance"),
+            new("food", "Food saved", "FoodPreservationChance"),
+            new("maintenance", "Maintenance", "EnclosureMaintenanceSkipChance"),
+            new("happiness", "Happiness", "FlatHappiness"),
+        },
+        // most doubling first, then the most of everything else
+        i => ToolbeltLists.Bonus(i, "DoublingChance") * 100 + ToolbeltLists.Bonus(i, "FoodPreservationChance")
+             + ToolbeltLists.Bonus(i, "EnclosureMaintenanceSkipChance") + ToolbeltLists.Bonus(i, "FlatHappiness"));
+
+    static readonly ToolbeltLists.ListDef RanchUtility = new("Utility", "UtilityItem",
+        new ToolbeltLists.Sort[]
+        {
+            new(ToolbeltLists.Custom, "Custom order", null),
+            new("doubling", "Doubling", "DoublingChance"),
+            new("food", "Food saved", "FoodPreservationChance"),
+            new("happiness", "Happiness", "FlatHappiness"),
+        },
+        i => ToolbeltLists.Bonus(i, "DoublingChance") * 100 + ToolbeltLists.Bonus(i, "FoodPreservationChance"));
 
     const string Title = "Meow Ranch";
 
@@ -43,7 +67,9 @@ public class MeowRanch : IMod
     // Nothing is polled: the game says when maintenance drops (MaintenanceUpdated, on its maintenance timer) and
     // when the number of animals wanting pets changes (AnimalsWantingPetsChanged). Those set these flags (the game
     // may raise them off the main thread), and the next frame acts on them. Also set on load and on a setting change.
-    volatile bool _checkRepair, _checkPet;
+    volatile bool _checkRepair, _checkPet, _checkTools;
+    ToolbeltLists _toolbelt = null!;
+    Action? _unwatchTools;
     RanchingPassiveComponent? _watched;
     EventHandler? _maintenanceHandler;
     EventHandler<ValueChangedEventArgs<int>>? _petsHandler;
@@ -51,14 +77,16 @@ public class MeowRanch : IMod
     // ui
     IWin? _win;
     SpinBox? _below;
-    readonly List<(BaseButton box, Func<bool> get)> _checks = new();
+    VBoxContainer? _toolbeltBox;
+    readonly CheckBoxes _checks = new();
 
     public void OnLoad(ModContext ctx)
     {
         _ctx = ctx;
         _store = new CharacterSettings<Settings>(ctx.Directory);
         ctx.Frame += OnFrame;
-        _page = new PageControls(() => _settings, SaveSettings, () => _icon, () => _icon, ctx.Log);
+        _page = new PageControls(() => _settings, SaveSettings, () => _icon, () => _icon, ToggleWindow, ctx.Log);
+        _toolbelt = new ToolbeltLists(RanchPotions, RanchUtility, () => _game, () => _ranching, () => _settings.Toolbelt, ctx.Log);
 
         GameSession.Opened += OnCharacterOpened;
         GameSession.Closed += OnCharacterClosed;
@@ -66,7 +94,7 @@ public class MeowRanch : IMod
         MeowcoreApi.RegisterFeature("meowranch", Title, "Keeps your enclosures in good repair and your animals happy.",
             icon: () => _icon,
             open: ShowWindow,
-            enabled: () => _settings.AutoRepair || _settings.AutoPet);   // green while either is on
+            enabled: () => _settings.AutoRepair || _settings.AutoPet || _settings.Toolbelt.PotionsEnabled || _settings.Toolbelt.UtilityEnabled);   // green while any is on
     }
 
     void OnCharacterOpened(Game game)
@@ -76,7 +104,10 @@ public class MeowRanch : IMod
         _settings.RepairBelow = Math.Clamp(_settings.RepairBelow, 1, 100);
         _ranching = game.Entities.GetAllObjects().OfType<RanchingEntity>().FirstOrDefault();
         if (_ranching == null) _ctx.Log("Ranching not found (game updated?).");
-        _icon = LoadIcon(_ranching?.IconPath);
+        _icon = Ui.LoadTexture(_ranching?.IconPath);
+        bool fresh = _settings.Toolbelt.Defaults < 1;
+        _toolbelt.Opened();
+        if (fresh) _settings.Toolbelt.PotionsEnabled = false;   // Meow Ranch has no master switch: both lists start off
         Watch();
     }
 
@@ -89,7 +120,8 @@ public class MeowRanch : IMod
         ranch.MaintenanceUpdated += _maintenanceHandler;
         ranch.AnimalsWantingPetsChanged += _petsHandler;
         _watched = ranch;
-        _checkRepair = _checkPet = true;   // whatever is already due
+        _unwatchTools = _toolbelt.Watch(() => _checkTools = true);   // a toolbelt slot emptied, or an item arrived
+        _checkRepair = _checkPet = _checkTools = true;   // whatever is already due
     }
 
     void Unwatch()
@@ -99,6 +131,8 @@ public class MeowRanch : IMod
             if (_maintenanceHandler != null) _watched.MaintenanceUpdated -= _maintenanceHandler;
             if (_petsHandler != null) _watched.AnimalsWantingPetsChanged -= _petsHandler;
         }
+        _unwatchTools?.Invoke();
+        _unwatchTools = null;
         _watched = null;
         _maintenanceHandler = null;
         _petsHandler = null;
@@ -111,19 +145,23 @@ public class MeowRanch : IMod
         Unwatch();
         _game = null;
         _ranching = null;
+        _toolbelt.Clear();
     }
-
-    static Texture2D? LoadIcon(string? path) =>
-        !string.IsNullOrEmpty(path) && ResourceLoader.Exists(path) ? ResourceLoader.Load<Texture2D>(path) : null;
 
     // ================= frame loop =================
     void OnFrame()
     {
         if (_game != null) _page?.Tick();   // Meow Ranch's switches on the ranching page
-        if ((!_checkPet && !_checkRepair) || _game == null || GameAccess.IsComputingOffline) return;   // flags kept until offline catch-up ends
+        if ((!_checkPet && !_checkRepair && !_checkTools) || _game == null || GameAccess.IsComputingOffline) return;   // flags kept until offline catch-up ends
         if (_watched is not { } ranch) return;
         if (_checkPet) { _checkPet = false; if (_settings.AutoPet) TryPet(ranch); }
         if (_checkRepair) { _checkRepair = false; if (_settings.AutoRepair) TryRepair(ranch); }
+        if (_checkTools && _win is not { Valid: true, Visible: true })   // waits while the settings are being changed
+        {
+            _checkTools = false;
+            foreach (var item in _toolbelt.Needed()) GameBank.Lock(item);   // so Meow Sell (if installed) leaves them
+            _toolbelt.Equip();
+        }
     }
 
     // "Pet All": only when an animal is asking for pets (the count the Ranching page shows next to the button).
@@ -165,7 +203,7 @@ public class MeowRanch : IMod
 
     void SaveSettings()
     {
-        _checkRepair = _checkPet = true;   // a switch or the % changed: act on it now, not at the next maintenance tick
+        _checkRepair = _checkPet = _checkTools = true;   // a switch or the % changed: act on it now, not at the next maintenance tick
         if (_game != null) _store.Save(_game, _settings);
     }
 
@@ -174,10 +212,22 @@ public class MeowRanch : IMod
     {
         if (_game == null) return;
         if (_win is not { Valid: true }) BuildWindow();
-        foreach (var (box, get) in _checks) if (GodotObject.IsInstanceValid(box)) box.SetPressedNoSignal(get());
+        _checks.Refresh();
         if (_below != null && GodotObject.IsInstanceValid(_below)) _below.SetValueNoSignal(_settings.RepairBelow);
+        RefreshToolbelt();
         MeowcoreApi.CloseMenu();
         _win!.Open();
+    }
+
+    // The ranching page's Meow Ranch button: opens the window, or closes it (saving) when it is already open.
+    void ToggleWindow() => Ui.Toggle(_win, ShowWindow);
+
+    // The toolbelt panel, drawn again each time the window opens (fresh bank counts) and after a Reset.
+    void RefreshToolbelt()
+    {
+        if (_toolbeltBox == null || !GodotObject.IsInstanceValid(_toolbeltBox)) return;
+        foreach (Node child in _toolbeltBox.GetChildren()) { _toolbeltBox.RemoveChild(child); child.QueueFree(); }
+        if (_toolbelt.Items.Any()) _toolbeltBox.AddChild(_toolbelt.Panel(SaveSettings, RefreshToolbelt, 7, 38));
     }
 
     void BuildWindow()
@@ -193,8 +243,8 @@ public class MeowRanch : IMod
         var repairRow = new HBoxContainer();
         repairRow.AddThemeConstantOverride("separation", 16);
         body.AddChild(Ui.Indent(repairRow, 8));
-        repairRow.AddChild(MakeCheck("Repair enclosures", () => _settings.AutoRepair, v => { _settings.AutoRepair = v; SaveSettings(); }));
-        repairRow.AddChild(new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Ignore });
+        repairRow.AddChild(_checks.Add("Repair enclosures", () => _settings.AutoRepair, v => { _settings.AutoRepair = v; SaveSettings(); }));
+        repairRow.AddChild(Ui.Spacer());
         var belowRow = new HBoxContainer { SizeFlagsVertical = Control.SizeFlags.ShrinkCenter };
         belowRow.AddThemeConstantOverride("separation", Ui.IconGap);
         belowRow.AddChild(new Label { Text = "when below", VerticalAlignment = VerticalAlignment.Center });
@@ -206,16 +256,12 @@ public class MeowRanch : IMod
         repairRow.AddChild(belowRow);
 
         // Pet All
-        body.AddChild(Ui.Indent(MakeCheck("Pet animals", () => _settings.AutoPet, v => { _settings.AutoPet = v; SaveSettings(); }), 8));
+        body.AddChild(Ui.Indent(_checks.Add("Pet animals", () => _settings.AutoPet, v => { _settings.AutoPet = v; SaveSettings(); }), 8));
 
         body.AddChild(Ui.Hint("Lower % = fewer, cheaper repairs. 75% recommended.", 520));
+
+        _toolbeltBox = new VBoxContainer();
+        body.AddChild(_toolbeltBox);
     }
 
-    Control MakeCheck(string label, Func<bool> get, Action<bool> changed)
-    {
-        BaseButton box = Ui.Check(label, get(), changed);
-        box.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
-        _checks.Add((box, get));
-        return box;
-    }
 }

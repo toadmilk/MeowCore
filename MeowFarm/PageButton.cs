@@ -31,8 +31,7 @@ sealed class PageButton
     Control? _categories;
     Button? _button;
     TextureRect? _pic;
-    bool _searched;   // the one scene search per character (after that, NodeAdded tells us)
-    FarmingCategorySelect? _added;   // a plot type bar the game just added (the farming page was opened)
+    readonly PageFinder<FarmingCategorySelect> _finder = new();   // the plot type bar, when the farming page opens
     bool _logged;
     bool _looked;   // the plot type buttons' look has been copied onto the button
 
@@ -42,9 +41,6 @@ sealed class PageButton
         _isOpen = on;
         _open = open;
         _log = log;
-        // the game builds the farming page when it is opened: pick the bar up the moment it is added, instead of
-        // waiting for the next search
-        Ui.Tree.NodeAdded += n => { if (n is FarmingCategorySelect bar) _added = bar; };
     }
 
     /// <summary>Every frame while a character is open.</summary>
@@ -69,7 +65,7 @@ sealed class PageButton
         _pic = null;
         _select = null;
         _categories = null;
-        _searched = false;
+        _finder.Reset();
     }
 
     // Find the plot type bar (handed over by NodeAdded, or one search per character) and put the button on it.
@@ -79,18 +75,7 @@ sealed class PageButton
             && _button != null && GodotObject.IsInstanceValid(_button) && _button.GetParent() == _select)
             return true;
 
-        if (_added != null && GodotObject.IsInstanceValid(_added) && _added.IsInsideTree() && _added.IsNodeReady())
-        {
-            _select = _added;
-            _added = null;
-        }
-        else
-        {
-            // once per character, in case the bar was already there; after that NodeAdded catches every new one
-            if (_searched) return false;
-            _searched = true;
-            _select = GameAccess.FindNode<FarmingCategorySelect>(Ui.Tree.Root);
-        }
+        _select = _finder.Next();
         if (_select == null) return false;
         _categories = _select.GetNodeOrNull<Control>(ContainerPath);
         if (_categories == null)

@@ -1,0 +1,277 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using GamesByMalcs.Melvor2;
+using GamesByMalcs.Melvor2.Components.Toolbelt;            // ToolbeltComponent, ToolbeltCapability, ToolbeltSlot, IActiveToolbeltSlot
+using GamesByMalcs.Melvor2.Components.ToolbeltEquipping;   // IToolbeltEntity
+using GamesByMalcs.Melvor2.Data.Items;                     // Item
+using Godot;
+
+namespace Meowcore;
+
+/// <summary>A skill's toolbelt lists, saved with a mod's settings (see <see cref="ToolbeltLists"/>).</summary>
+public sealed class ToolbeltSettings
+{
+    public bool PotionsEnabled { get; set; } = true;
+    public string PotionPriority { get; set; } = ToolbeltLists.Custom;
+    public List<string> PotionOrder { get; set; } = new();      // item ids, first = most wanted
+    public List<string> PotionDisabled { get; set; } = new();
+    public bool UtilityEnabled { get; set; } = false;
+    public string UtilityPriority { get; set; } = ToolbeltLists.Custom;
+    public List<string> UtilityOrder { get; set; } = new();
+    public List<string> UtilityDisabled { get; set; } = new();
+    public int Defaults { get; set; } = 0;                      // which default orders have been applied (a mod's own)
+}
+
+/// <summary>
+/// Keeps a skill's toolbelt Potion slot and Utility slots filled by a priority you set (Meow Farm, Meow Ranch).
+/// Items go in with ToolbeltEquippingComponent.EquipItem, what the toolbelt's equip button calls: it moves them from
+/// the bank into the slot (a different item already there goes back to the bank). The game uses them up and empties
+/// the slot when it runs out; the next item on the list goes in then. The game puts an item in one slot only, so the
+/// Utility slots get the first different items on the list. An item is only taken out of a slot to put a higher
+/// item from the list in, or when you switch it off (ToolbeltEquippingComponent.UnequipSlot, the slot's unequip
+/// button, sends it back to the bank).
+/// </summary>
+public sealed class ToolbeltLists
+{
+    public const string Custom = "custom";
+
+    /// <summary>A priority: the custom order (<paramref name="Stat"/> null), or one of the items' bonuses in the
+    /// game's data (the stat's name), highest first; ties keep the custom order.</summary>
+    public sealed record Sort(string Id, string Label, string? Stat);
+
+    /// <summary>One list: its name, the toolbelt slot category it fills ("Potion" or "UtilityItem"), its priorities,
+    /// how its default order ranks items (highest first), and which items start off or go last.</summary>
+    public sealed record ListDef(string Name, string SlotCategory, Sort[] Sorts, Func<Item, double> DefaultRank,
+        Func<Item, bool>? StartsOff = null, Func<Item, bool>? GoesLast = null);
+
+    readonly ListDef _potion, _utility;
+    readonly Func<Game?> _game;
+    readonly Func<IToolbeltEntity?> _entity;
+    readonly Func<ToolbeltSettings> _settings;
+    readonly Action<string> _log;
+
+    public List<Item> Potions { get; private set; } = new();
+    public List<Item> Utilities { get; private set; } = new();
+    public IEnumerable<Item> Items => Potions.Concat(Utilities);
+
+    public ToolbeltLists(ListDef potion, ListDef utility, Func<Game?> game, Func<IToolbeltEntity?> entity,
+        Func<ToolbeltSettings> settings, Action<string> log)
+    {
+        _potion = potion;
+        _utility = utility;
+        _game = game;
+        _entity = entity;
+        _settings = settings;
+        _log = log;
+    }
+
+    ToolbeltSettings S => _settings();
+
+    /// <summary>On load: the items that fit the skill's Potion and Utility slots, and the settings' lists brought up
+    /// to date (defaults the first time; items the game no longer has dropped; new ones added at the end, off).</summary>
+    public void Opened()
+    {
+        Potions = ToolItems(_potion.SlotCategory);
+        Utilities = ToolItems(_utility.SlotCategory);
+        if (S.Defaults < 1) { ResetPotions(); ResetUtility(); S.Defaults = 1; }
+        Merge(S.PotionOrder, S.PotionDisabled, Potions);
+        Merge(S.UtilityOrder, S.UtilityDisabled, Utilities);
+    }
+
+    public void Clear()
+    {
+        Potions = new();
+        Utilities = new();
+    }
+
+    public void ResetPotions() => (S.PotionOrder, S.PotionDisabled) = Defaults(_potion, Potions);
+    public void ResetUtility() => (S.UtilityOrder, S.UtilityDisabled) = Defaults(_utility, Utilities);
+
+    static (List<string> order, List<string> off) Defaults(ListDef def, List<Item> items)
+    {
+        List<Item> order = items.OrderByDescending(def.DefaultRank).ToList();
+        if (def.GoesLast != null) order = order.Where(i => !def.GoesLast(i)).Concat(order.Where(def.GoesLast)).ToList();
+        return (order.Select(i => i.Id).ToList(),
+                items.Where(i => def.StartsOff?.Invoke(i) == true).Select(i => i.Id).ToList());
+    }
+
+    static void Merge(List<string> order, List<string> disabled, List<Item> items)
+    {
+        var ids = items.Select(i => i.Id).ToHashSet();
+        order.RemoveAll(id => !ids.Contains(id));
+        disabled.RemoveAll(id => !ids.Contains(id));
+        foreach (Item i in items)
+            if (!order.Contains(i.Id)) { order.Add(i.Id); disabled.Add(i.Id); }
+    }
+
+    // the skill's toolbelt slots of one category, in the game's order
+    IEnumerable<ToolbeltSlot> Slots(string category) =>
+        _entity()?.Toolbelt?.Config.ToolbeltSlots.Where(s => s.FitsType?.Category != null && Ids.Local(s.FitsType.Category.Id) == category)
+        ?? Enumerable.Empty<ToolbeltSlot>();
+
+    List<Item> ToolItems(string category)
+    {
+        if (_game() is not { } game) return new();
+        var types = Slots(category).Select(s => s.FitsType).ToHashSet();
+        return game.Data.GetDataRegistryOutput<Item>().GetAllObjects()
+            .Where(i => Tool(i) is { } cap && types.Contains(cap.FitsInSlot)).ToList();
+    }
+
+    static ToolbeltCapability? Tool(Item item) =>
+        item.Capabilities.TryGet<ToolbeltCapability>(out ToolbeltCapability? cap) ? cap : null;
+
+    /// <summary>The total of one of the item's toolbelt bonuses (by the stat's name in the game's data), 0 if none.</summary>
+    public static double Bonus(Item item, string stat) =>
+        Tool(item)?.Bonuses?.Component.Where(c => c.Stat?.Name == stat).Sum(c => c.Value) ?? 0;
+
+    static List<Item> Ordered(List<string> order, List<string> disabled, string priority, List<Item> items, Sort[] sorts)
+    {
+        var byId = items.ToDictionary(i => i.Id);
+        var off = new HashSet<string>(disabled);
+        List<Item> list = order.Where(id => !off.Contains(id) && byId.ContainsKey(id)).Select(id => byId[id]).ToList();
+        string? stat = sorts.FirstOrDefault(p => p.Id == priority)?.Stat;
+        if (stat != null) list = list.OrderByDescending(i => Bonus(i, stat)).ToList();   // stable: ties keep your order
+        return list;
+    }
+
+    /// <summary>The items kept in the toolbelt (for the bank lock): every item switched on in a list that is on.</summary>
+    public IEnumerable<Item> Needed()
+    {
+        if (S.PotionsEnabled) foreach (Item i in Ordered(S.PotionOrder, S.PotionDisabled, Custom, Potions, _potion.Sorts)) yield return i;
+        if (S.UtilityEnabled) foreach (Item i in Ordered(S.UtilityOrder, S.UtilityDisabled, Custom, Utilities, _utility.Sorts)) yield return i;
+    }
+
+    /// <summary>Calls <paramref name="check"/> when a slot empties or one of the lists' items reaches the bank (so the
+    /// next frame can call <see cref="Equip"/>), and locks needed items as they arrive. Returns the undo.</summary>
+    public Action Watch(Action check)
+    {
+        var items = Items.ToHashSet();
+        ToolbeltComponent? belt = _entity()?.Toolbelt;
+        EventHandler<ToolbeltItemEventArgs> emptied = (_, _) => check();
+        if (belt != null) belt.ItemUnequipped += emptied;
+        Action<Item> gained = item =>
+        {
+            if (!items.Contains(item)) return;
+            check();
+            if (Needed().Contains(item)) GameBank.Lock(item);   // before Meow Sell (if installed) can sell it
+        };
+        GameBank.ItemGained += gained;
+        return () =>
+        {
+            if (belt != null) belt.ItemUnequipped -= emptied;
+            GameBank.ItemGained -= gained;
+        };
+    }
+
+    /// <summary>Fills the slots of each list that is on.</summary>
+    public void Equip()
+    {
+        if (_entity()?.Toolbelt == null) return;
+        try
+        {
+            if (S.PotionsEnabled) Fill(_potion.SlotCategory, Ordered(S.PotionOrder, S.PotionDisabled, S.PotionPriority, Potions, _potion.Sorts));
+            if (S.UtilityEnabled) Fill(_utility.SlotCategory, Ordered(S.UtilityOrder, S.UtilityDisabled, S.UtilityPriority, Utilities, _utility.Sorts));
+        }
+        catch (Exception ex) { _log($"Could not fill the toolbelt: {ex.Message}"); }
+    }
+
+    // Fill one category's unlocked slots with the first items on the list you have (in the bank or already in a
+    // slot). An item already in one of these slots stays where it is and gets the rest from the bank; the other
+    // slots get the remaining items. A slot holding an item you switched off is emptied; otherwise a slot nothing
+    // on the list can go in is left as it is.
+    void Fill(string category, List<Item> ordered)
+    {
+        if (_entity() is not { } entity) return;
+        ToolbeltComponent belt = entity.Toolbelt;
+        var slots = new List<IActiveToolbeltSlot>();
+        foreach (ToolbeltSlot slot in Slots(category))
+            if (slot.UnlockRequirements?.AreMet != false && belt.TryGetActiveSlot(slot, out IActiveToolbeltSlot? active) && active != null)
+                slots.Add(active);
+        if (slots.Count == 0) return;
+
+        List<Item> want = ordered
+            .Where(i => Tool(i)?.Requirements?.AreMet != false && (GameBank.Quantity(i) > 0 || belt.GetEquippedQuantity(i) > 0))
+            .Take(slots.Count).ToList();
+        var free = new List<IActiveToolbeltSlot>();
+        foreach (IActiveToolbeltSlot active in slots)
+        {
+            Item? current = active.Equipped?.Item;
+            if (current != null && want.Remove(current)) Put(entity, current, active.Slot);   // tops it up from the bank
+            else free.Add(active);
+        }
+        for (int i = 0; i < want.Count && i < free.Count; i++) Put(entity, want[i], free[i].Slot);
+        for (int i = want.Count; i < free.Count; i++)
+            if (free[i].Equipped?.Item is { } item && !ordered.Contains(item))
+                entity.ToolbeltEquipping.UnequipSlot(free[i].Slot);   // the slot's unequip button
+    }
+
+    // The toolbelt's equip button, with everything of the item in the bank.
+    static void Put(IToolbeltEntity entity, Item item, ToolbeltSlot slot)
+    {
+        int qty = GameBank.Quantity(item);
+        if (qty > 0) entity.ToolbeltEquipping.EquipItem(item, qty, slot);
+    }
+
+    // ---------- the panel ----------
+    /// <summary>A "Toolbelt" panel: each list with its switch, priority, Reset button and icons, then a note.
+    /// <paramref name="saved"/> runs after every change; <paramref name="redraw"/> after a Reset.</summary>
+    public Control Panel(Action saved, Action redraw, int columns, int tileSize)
+    {
+        ToolbeltSettings s = S;
+        var panel = new PanelContainer();
+        var box = new VBoxContainer();
+        box.AddThemeConstantOverride("separation", 6);
+        panel.AddChild(Ui.Indent(box, 8, 6, 8, 8));
+
+        var title = new HBoxContainer();
+        title.AddThemeConstantOverride("separation", Ui.IconGap);
+        Texture2D? icon = Potions.FirstOrDefault(i => i.Id == s.PotionOrder.FirstOrDefault())?.Icon ?? Potions.FirstOrDefault()?.Icon;
+        title.AddChild(Ui.Icon(icon, 32));
+        title.AddChild(new Label { Text = "Toolbelt", VerticalAlignment = VerticalAlignment.Center });
+        box.AddChild(title);
+
+        Row(box, _potion, s.PotionsEnabled, v => s.PotionsEnabled = v, s.PotionPriority, v => s.PotionPriority = v,
+            s.PotionOrder, s.PotionDisabled, Potions, ResetPotions, saved, redraw, columns, tileSize);
+        Row(box, _utility, s.UtilityEnabled, v => s.UtilityEnabled = v, s.UtilityPriority, v => s.UtilityPriority = v,
+            s.UtilityOrder, s.UtilityDisabled, Utilities, ResetUtility, saved, redraw, columns, tileSize);
+
+        Label note = Ui.Dim("When no item with the chosen bonus is available, the custom order is used.");
+        note.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        note.CustomMinimumSize = new Vector2(200, 0);
+        box.AddChild(note);
+        return panel;
+    }
+
+    void Row(VBoxContainer box, ListDef def, bool on, Action<bool> setOn, string priority, Action<string> setPriority,
+        List<string> order, List<string> disabled, List<Item> items, Action reset, Action saved, Action redraw, int columns, int tileSize)
+    {
+        if (items.Count == 0) return;
+        var row = new HBoxContainer();
+        row.AddThemeConstantOverride("separation", 8);
+        box.AddChild(row);
+        BaseButton check = Ui.Check(def.Name, on, v => { setOn(v); saved(); });
+        check.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
+        row.AddChild(check);
+        var pick = new OptionButton();
+        foreach (Sort p in def.Sorts) pick.AddItem(p.Label);
+        pick.Selected = Math.Max(0, Array.FindIndex(def.Sorts, p => p.Id == priority));
+        pick.ItemSelected += i => { setPriority(def.Sorts[(int)i].Id); saved(); };
+        row.AddChild(pick);
+        row.AddChild(Ui.Btn("Reset", () => { reset(); saved(); redraw(); }));
+
+        var byId = items.ToDictionary(i => i.Id);
+        box.AddChild(new PriorityIcons(order, disabled, id =>
+            byId.TryGetValue(id, out Item? item) ? new PriorityIcons.Entry(id, item.Icon, Tooltip(item)) : null,
+            saved, columns, tileSize).Root);
+    }
+
+    // An item's tooltip: its name, how many are in the bank, and how many are equipped.
+    string Tooltip(Item item)
+    {
+        string text = $"{ItemText.Name(item, 1)}\n{GameBank.Quantity(item):N0} in bank";
+        int equipped = _entity()?.Toolbelt?.GetEquippedQuantity(item) ?? 0;
+        if (equipped > 0) text += $"\n{equipped:N0} equipped";
+        return text;
+    }
+}

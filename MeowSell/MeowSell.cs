@@ -63,7 +63,7 @@ public class MeowSell : IMod
     LineEdit? _search;
     Label? _shown;
     SpinBox? _keep;
-    readonly List<(BaseButton box, Func<bool> get)> _checks = new();
+    readonly CheckBoxes _checks = new();
     readonly List<(OptionButton button, FilterDef def)> _filters = new();
 
 
@@ -300,7 +300,7 @@ public class MeowSell : IMod
     {
         if (_game == null) return;
         if (_win is not { Valid: true }) BuildWindow();
-        foreach (var (box, get) in _checks) if (GodotObject.IsInstanceValid(box)) box.SetPressedNoSignal(get());
+        _checks.Refresh();
         if (_keep != null && GodotObject.IsInstanceValid(_keep)) _keep.SetValueNoSignal(_settings.KeepAtLeast);
         RefreshGrid();
         MeowcoreApi.CloseMenu();
@@ -327,9 +327,9 @@ public class MeowSell : IMod
         var top = new HBoxContainer();
         top.AddThemeConstantOverride("separation", 16);
         body.AddChild(top);
-        top.AddChild(MakeCheck("Auto sell", () => _settings.Enabled, SetEnabled));
-        top.AddChild(MakeCheck("Show notifications", () => _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); }));
-        top.AddChild(new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Ignore });
+        top.AddChild(_checks.Add("Auto sell", () => _settings.Enabled, SetEnabled));
+        top.AddChild(_checks.Add("Show notifications", () => _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); }));
+        top.AddChild(Ui.Spacer());
         var keepRow = new HBoxContainer { SizeFlagsVertical = Control.SizeFlags.ShrinkCenter };
         keepRow.AddThemeConstantOverride("separation", Ui.IconGap);
         keepRow.AddChild(new Label { Text = "Keep at least", VerticalAlignment = VerticalAlignment.Center });
@@ -379,13 +379,6 @@ public class MeowSell : IMod
         footer.AddChild(Ui.Dim("Locked items are skipped. Selling waits until this window is closed."));
     }
 
-    Control MakeCheck(string label, Func<bool> get, Action<bool> changed)
-    {
-        BaseButton box = Ui.Check(label, get(), changed);
-        box.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
-        _checks.Add((box, get));
-        return box;
-    }
 
     void SetEnabled(bool on)
     {

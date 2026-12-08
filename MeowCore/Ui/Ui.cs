@@ -70,6 +70,21 @@ public static class Ui
         return Kit.Spin(box);
     }
 
+    /// <summary>Empty space that takes up the rest of a row (pushes what follows to the right).</summary>
+    public static Control Spacer() => Kit.Spacer();
+
+    /// <summary>A texture from the game's files, or null if there is none at <paramref name="path"/>.</summary>
+    public static Texture2D? LoadTexture(string? path) =>
+        !string.IsNullOrEmpty(path) && ResourceLoader.Exists(path) ? ResourceLoader.Load<Texture2D>(path) : null;
+
+    /// <summary>For a page button: closes <paramref name="win"/> (it saves) when it is showing, otherwise runs
+    /// <paramref name="show"/>.</summary>
+    public static void Toggle(IWin? win, Action show)
+    {
+        if (win is { Valid: true, Visible: true }) win.Close();
+        else show();
+    }
+
     /// <summary>Gives a control (and what is inside it) the kit's look, for controls added to the game's own panels,
     /// which don't have the kit's theme around them as MeowCore windows do.</summary>
     public static void UseKitTheme(Control control) => control.Theme = Kit.Theme;

@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Core;                              // ValueChangedEventArgs
+using GamesByMalcs.Melvor2.Components.MasteryGuild;           // ActiveMasteryGuildTask
+using GamesByMalcs.Melvor2.Components.Statistics;             // ItemStatisticCondition
+using GamesByMalcs.Melvor2.Entities.Farming.Goals;            // HarvestRecipeGoal
 using GamesByMalcs.Melvor2.Core.CostTracking;                 // CostTracker
 using GamesByMalcs.Melvor2.Core.InventoryWalletTransactions;  // InventoryWalletTransactionResult
 using GamesByMalcs.Melvor2.Data.Items;                        // Item
@@ -39,6 +42,7 @@ public partial class MeowFarm : IMod
         public Dictionary<string, CategorySettings> Farming { get; set; } = new();   // by farming category id
         public List<string> IgnoredPlots { get; set; } = new();                      // farming plot ids
         public MillSettings Mill { get; set; } = new();                              // the grain mill (MeowFarm.Mill.cs)
+        public ToolbeltSettings Toolbelt { get; set; } = new();                      // farming's toolbelt (MeowFarm.Toolbelt.cs)
     }
 
     public sealed class CategorySettings
@@ -56,10 +60,12 @@ public partial class MeowFarm : IMod
 
     const string PriorityCustom = "custom";
     const string PriorityLowest = "lowest";
+    const string PriorityMastery = "mastery";
     static readonly (string id, string label)[] Priorities =
     {
         (PriorityCustom, "Custom order"),
         (PriorityLowest, "Fewest crops in bank"),
+        (PriorityMastery, "Mastery tasks"),
     };
 
     const string Title = "Meow Farm";
@@ -102,7 +108,7 @@ public partial class MeowFarm : IMod
         GameSession.Opened += OnCharacterOpened;
         GameSession.Closed += OnCharacterClosed;
 
-        MeowcoreApi.RegisterFeature("meowfarm", Title, "Picks seeds and compost for each plot type.",
+        MeowcoreApi.RegisterFeature("meowfarm", Title, "Picks seeds, compost and toolbelt items.",
             icon: () => _icon,
             open: ShowWindow,
             enabled: () => _settings.Enabled);   // green while auto farm is on, grey while off
@@ -114,9 +120,10 @@ public partial class MeowFarm : IMod
         _settings = _store.Load(game);
         _farming = game.Entities.GetAllObjects().OfType<FarmingEntity>().FirstOrDefault();
         if (_farming == null) _ctx.Log("Farming not found (game updated?).");
-        _icon = LoadIcon(_farming?.IconPath);
+        _icon = Ui.LoadTexture(_farming?.IconPath);
         _categories = _farming?.Passive.ActiveCategories.Values.ToList() ?? new();
         foreach (var cat in _categories) Category(cat);   // fill in new categories and seeds
+        ToolbeltOpened();
         Watch();
         MillOpened();
     }
@@ -130,10 +137,8 @@ public partial class MeowFarm : IMod
         _game = null;
         _farming = null;
         _categories = new();
+        _toolbelt?.Clear();
     }
-
-    static Texture2D? LoadIcon(string? path) =>
-        !string.IsNullOrEmpty(path) && ResourceLoader.Exists(path) ? ResourceLoader.Load<Texture2D>(path) : null;
 
     // ================= frame loop =================
     void OnFrame()
@@ -155,6 +160,7 @@ public partial class MeowFarm : IMod
         {
             _checkFarm = false;
             PickSeeds(farm);
+            Toolbelt.Equip();
         }
     }
 
@@ -182,6 +188,12 @@ public partial class MeowFarm : IMod
             cat.UnlockedRecipeCountChanged += changed; cat.PurchasedPlotCountChanged += changed;
             _unwatch.Add(() => { cat.UnlockedRecipeCountChanged -= changed; cat.PurchasedPlotCountChanged -= changed; });
         }
+        if (_farming?.MasteryGuild is { } guild)   // a task done: the next one may want a different seed
+        {
+            EventHandler<MasteryGuildTaskEventArgs> done = (_, _) => Both();
+            guild.TaskCompleted += done;
+            _unwatch.Add(() => guild.TaskCompleted -= done);
+        }
 
         // the items farming cares about, for the bank's ItemGained (seeds, crops, composts, Wine)
         _farmItems = new HashSet<Item>();
@@ -193,6 +205,8 @@ public partial class MeowFarm : IMod
                 foreach (var cost in r.AutomationCosts?.Items ?? Enumerable.Empty<ItemQuantity>()) _farmItems.Add(cost.Item);
             }
         foreach (Item c in CompostItems()) _farmItems.Add(c);
+        foreach (Item t in Toolbelt.Items) _farmItems.Add(t);
+        _unwatch.Add(Toolbelt.Watch(Both));   // a toolbelt slot emptied
         if (WinePurchase(farm.Shop)?.Provides.Items[0].Item is { } wine) _farmItems.Add(wine);
         Action<Item> gained = item =>
         {
@@ -224,7 +238,7 @@ public partial class MeowFarm : IMod
 
     // The shop's Wine purchase (100 GP for 1 Wine in the game's data).
     static ShopPurchase? WinePurchase(ShopComponent shop) => shop.Purchases.FirstOrDefault(p =>
-        LocalId(p.Id) == "Wine" && p.Provides?.Items.Count == 1 && LocalId(p.Provides.Items[0].Item.Id) == "Wine");
+        Ids.Local(p.Id) == "Wine" && p.Provides?.Items.Count == 1 && Ids.Local(p.Provides.Items[0].Item.Id) == "Wine");
 
     // Top the bank's Wine back up to the amount you keep, buying only what you can afford, through the shop's Buy.
     // Null when it is topped up (or nothing was needed); otherwise why it couldn't buy all it wanted.
@@ -305,6 +319,7 @@ public partial class MeowFarm : IMod
             if (s.CompostEnabled && cat.Data.CanCompost)
                 foreach (Item c in CompostItems()) if (!s.CompostDisabled.Contains(c.Id)) _needed.Add(c);
         }
+        foreach (Item t in Toolbelt.Needed()) _needed.Add(t);
         foreach (Item item in _needed) GameBank.Lock(item);
     }
 
@@ -332,7 +347,7 @@ public partial class MeowFarm : IMod
         {
             // best first, and only Fertiliser on to start with
             s.CompostOrder = composts.ToList();
-            s.CompostDisabled = composts.Where(c => LocalId(c) != "Fertiliser").ToList();
+            s.CompostDisabled = composts.Where(c => Ids.Local(c) != "Fertiliser").ToList();
         }
         if (s.CompostDefaults < 3) s.CompostEnabled = true;   // compost picking on to start with
         s.CompostDefaults = CompostDefaultsVersion;
@@ -347,7 +362,7 @@ public partial class MeowFarm : IMod
     static IEnumerable<FarmingRecipe> DefaultOrder(ActiveFarmingCategory cat) => Enumerable.Reverse(cat.Recipes);
 
     static bool IsFlowers(ActiveFarmingCategory cat) =>
-        LocalId(cat.Data.Id).Contains("Flower", StringComparison.OrdinalIgnoreCase)
+        Ids.Local(cat.Data.Id).Contains("Flower", StringComparison.OrdinalIgnoreCase)
         || cat.Data.DisplayName.Text.Contains("Flower", StringComparison.OrdinalIgnoreCase);
 
     // The game's compost items, in the order its compost menu shows them.
@@ -360,14 +375,13 @@ public partial class MeowFarm : IMod
     static readonly string[] BestCompostFirst = { "UltraCompost", "SuperCompost", "Compost", "Fertiliser", "Coalmpost" };
 
     IEnumerable<Item> DefaultCompostOrder() => CompostItems()
-        .OrderBy(i => { int r = Array.IndexOf(BestCompostFirst, LocalId(i.Id)); return r < 0 ? int.MaxValue : r; });
-
-    static string LocalId(string id) => id[(id.IndexOf(':') + 1)..];
+        .OrderBy(i => { int r = Array.IndexOf(BestCompostFirst, Ids.Local(i.Id)); return r < 0 ? int.MaxValue : r; });
 
     // For each plot of an enabled plot type, point the plot's seed at the best seed you can plant right now.
     // Only the seed choice changes (the plot's seed menu); planting is left to the game's auto plant.
     void PickSeeds(FarmingPassiveComponent farm)
     {
+        _mastery = null;   // worked out again (once) for this pass
         foreach (ActiveFarmingCategory cat in _categories)
         {
             if (!_settings.Farming.TryGetValue(cat.Data.Id, out CategorySettings? s)) continue;
@@ -387,11 +401,13 @@ public partial class MeowFarm : IMod
                 }
                 catch (Exception ex) { _ctx.Log($"Could not pick for {plot.Plot.Id}: {ex.Message}"); }
             }
-            NoSeedsNotice(cat, s.Enabled && plots > 0 && seedless == plots);
+            // only when some of its seeds are switched off: with all on, it would just say you have no seeds at all
+            bool someOff = s.Disabled.Any(id => cat.Recipes.Any(r => r.Id == id));
+            NoSeedsNotice(cat, s.Enabled && someOff && plots > 0 && seedless == plots);
         }
     }
 
-    // A Recent Events notice when none of a plot type's seeds can be planted (all off, locked or out of stock):
+    // A Recent Events notice when none of a plot type's seeds can be planted and some are switched off:
     // once when it starts, and again only after it has had seeds since.
     readonly HashSet<string> _noSeedsWarned = new();
 
@@ -431,7 +447,61 @@ public partial class MeowFarm : IMod
         List<FarmingRecipe> list = s.Order.Where(id => !disabled.Contains(id) && byId.ContainsKey(id)).Select(id => byId[id]).ToList();
         if (s.Priority == PriorityLowest)   // OrderBy is stable: ties keep the custom order
             list = list.OrderBy(r => r.Product?.Item is { } item ? CropStock(item) : long.MaxValue).ToList();
+        else if (s.Priority == PriorityMastery)
+        {
+            _mastery ??= MasteryTasks();
+            var tasks = _mastery;
+            list = list.OrderBy(r => tasks.TryGetValue(r, out var t) ? t.tier : int.MaxValue)
+                .ThenBy(r => tasks.TryGetValue(r, out var t) ? t.harvests : double.MaxValue).ToList();
+        }
         return list;
+    }
+
+    // ---------- Mastery tasks ----------
+    // Farming's Mastery Guild tasks that name a seed: gain some of a crop (vegetables, herbs) or harvest a tree some
+    // number of times. Each seed gets its easiest unfinished task (lowest tier), and how many harvests that task still
+    // needs (a crop's by the seed's base yield per harvest). Level tasks name no seed and are left out.
+    static readonly string[] Tiers = { "Novice", "Easy", "Adept", "Intermediate", "Hard", "Expert" };
+    Dictionary<FarmingRecipe, (int tier, double harvests)>? _mastery;
+
+    Dictionary<FarmingRecipe, (int tier, double harvests)> MasteryTasks()
+    {
+        var best = new Dictionary<FarmingRecipe, (int tier, double harvests)>();
+        if (_farming?.MasteryGuild is not { } guild) return best;
+        var byCrop = new Dictionary<Item, List<FarmingRecipe>>();
+        foreach (ActiveFarmingCategory cat in _categories)
+            foreach (FarmingRecipe r in cat.Recipes)
+                if (r.Product?.Item is { } crop)
+                {
+                    if (!byCrop.TryGetValue(crop, out List<FarmingRecipe>? list)) byCrop[crop] = list = new();
+                    list.Add(r);
+                }
+
+        void Offer(FarmingRecipe r, int tier, double harvests)
+        {
+            if (!best.TryGetValue(r, out var cur) || tier < cur.tier || (tier == cur.tier && harvests < cur.harvests))
+                best[r] = (tier, harvests);
+        }
+
+        foreach (ActiveMasteryGuildTask t in guild.ActiveTasks.Values)
+        {
+            try
+            {
+                if (t.IsComplete) continue;
+                int tier = Array.IndexOf(Tiers, t.Category != null ? Ids.Local(t.Category.Id) : "");
+                if (tier < 0) tier = Tiers.Length;
+                if (t.Task.Goal is HarvestRecipeGoal { Recipe: { } tree } && t.ActiveGoal is { } goal)
+                    Offer(tree, tier, Math.Max(0, goal.MaxProgress - goal.CurrentProgress));
+                else if (t.Task.ConditionGoal is ItemStatisticCondition { Item: { } item, Statistic: { } stat } gain
+                         && byCrop.TryGetValue(item, out List<FarmingRecipe>? seeds))
+                {
+                    double left = Math.Max(0, gain.Value - stat.GetValue(item));
+                    foreach (FarmingRecipe r in seeds) Offer(r, tier, Math.Ceiling(left / Math.Max(1, r.Product.Quantity)));
+                }
+            }
+            catch { }   // a task of a kind not understood here: left out
+        }
+        return best;
     }
 
     // How much of a crop you have: the bank plus the grain mill's stored goods (Mill Farm crops deposited in the
@@ -492,16 +562,12 @@ public partial class MeowFarm : IMod
     }
 
     // ================= the Meow Farm window =================
-    const int PanelColumns = 4;   // plot types side by side (7 plot types = 4 + 3)
+    const int PanelColumns = 4;   // plot types side by side (7 plot types and the toolbelt = 4 + 4)
     const int IconColumns = 7;    // icons per row in a seed or compost list
     const int IconSize = 38;
 
     // The farming page button: opens the window, or closes it (saving) when it is already open.
-    void ToggleWindow()
-    {
-        if (_win is { Valid: true, Visible: true }) _win.Close();
-        else ShowWindow();
-    }
+    void ToggleWindow() => Ui.Toggle(_win, ShowWindow);
 
     void ShowWindow()
     {
@@ -567,8 +633,8 @@ public partial class MeowFarm : IMod
         _panels.AddThemeConstantOverride("v_separation", 10);
         body.AddChild(_panels);
 
-        Label note = Ui.Dim("Meow Farm only picks each plot's seed and compost; the game's own farming automations still incur the Wine cost. "
-            + "A plot that is already empty needs planting once by hand. The seeds, compost and Wine it uses are locked in the bank.");
+        Label note = Ui.Dim("Meow Farm only picks each plot's seed and compost and fills the toolbelt; the game's own farming automations still incur the Wine cost. "
+            + "A plot that is already empty needs planting once by hand. The seeds, compost, toolbelt items and Wine it uses are locked in the bank.");
         note.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         note.CustomMinimumSize = new Vector2(200, 0);
         body.AddChild(note);
@@ -588,6 +654,7 @@ public partial class MeowFarm : IMod
         foreach (Node child in _panels.GetChildren()) { _panels.RemoveChild(child); child.QueueFree(); }
         if (_categories.Count == 0) _panels.AddChild(Ui.Dim("Farming isn't available on this character."));
         foreach (ActiveFarmingCategory cat in _categories) _panels.AddChild(Panel(cat));
+        if (Toolbelt.Items.Any()) _panels.AddChild(Toolbelt.Panel(SaveSettings, BuildPanels, IconColumns, IconSize));
         UpdateDim();
     }
 
@@ -620,7 +687,7 @@ public partial class MeowFarm : IMod
         wineRow.AddChild(wineText);
         names.AddChild(wineRow);
         title.AddChild(names);
-        title.AddChild(Spacer());
+        title.AddChild(Ui.Spacer());
         foreach (Automation a in Automations)
             if (a.Applies(cat.Data)) title.AddChild(AutomationToggle(cat, a));
         box.AddChild(title);
@@ -632,7 +699,7 @@ public partial class MeowFarm : IMod
         BaseButton seeds = Ui.Check("Seeds", s.Enabled, v => { s.Enabled = v; SaveSettings(); });
         seeds.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
         seedRow.AddChild(seeds);
-        var priority = new OptionButton { TooltipText = "Custom order: plots get the first seed you can plant.\nFewest crops in bank: plots get the seed whose crop (what you harvest, not the seed) you have the fewest of, counting the grain mill's stored goods too." };
+        var priority = new OptionButton { TooltipText = "Custom order: plots get the first seed you can plant.\nFewest crops in bank: plots get the seed whose crop (what you harvest, not the seed) you have the fewest of, counting the grain mill's stored goods too.\nMastery tasks: easiest unfinished Mastery Guild task first, then the one closest to done." };
         foreach (var (_, label) in Priorities) priority.AddItem(label);
         priority.Selected = Math.Max(0, Array.FindIndex(Priorities, p => p.id == s.Priority));
         priority.ItemSelected += i => { s.Priority = Priorities[(int)i].id; SaveSettings(); };
@@ -738,7 +805,7 @@ public partial class MeowFarm : IMod
     // Only Wine counts (the automation's cost in the game's data); remembers Wine's picture for the panels.
     double WineOf(Item item, double quantity)
     {
-        if (LocalId(item.Id) != "Wine") return 0;
+        if (Ids.Local(item.Id) != "Wine") return 0;
         _wineIcon ??= item.Icon;
         return quantity;
     }
@@ -778,7 +845,7 @@ public partial class MeowFarm : IMod
         bool all = plots.Count > 0 && on == plots.Count;
         bool covered = plots.Count == 0 && sprinkled > 0;   // every plot is watered by sprinklers: stuck on green
 
-        Texture2D? icon = LoadIcon(a.IconPath);
+        Texture2D? icon = Ui.LoadTexture(a.IconPath);
         var b = new Button
         {
             Text = icon == null ? a.Name.Substring(5, 1) : "",   // P / H / W / C if the game's picture is missing
@@ -846,5 +913,4 @@ public partial class MeowFarm : IMod
         return text;
     }
 
-    static Control Spacer() => new() { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Ignore };
 }

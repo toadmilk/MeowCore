@@ -11,8 +11,9 @@ namespace MeowRanch;
 
 /// <summary>
 /// Meow Ranch's switches on the ranching page itself, each on the row it belongs to:
-/// an Auto pet toggle just left of the game's "Pet All" button, and an Auto repair toggle with its "N%"
-/// box in the Maintenance header, just left of the "next maintenance in" timer.
+/// an Auto pet toggle just left of the game's "Pet All" button, an Auto repair toggle with its "N%"
+/// box in the Maintenance header, just left of the "next maintenance in" timer, and a "Meow Ranch" button
+/// (opens the window) at the right end of the "Land Overview" title.
 ///
 /// How (game 0.11.8): the page is RanchingActionView; its PetAllButton and NextMaintenanceInLabel properties are
 /// read (only read) to know where those rows are. The switches are top-level children of those two controls:
@@ -28,6 +29,7 @@ sealed class PageControls
     readonly Func<MeowRanch.Settings> _settings;
     readonly Action _saved;
     readonly Func<Texture2D?> _petIcon, _repairIcon;
+    readonly Action _toggleWindow;
     readonly Action<string> _log;
 
     RanchingActionView? _view;
@@ -37,20 +39,20 @@ sealed class PageControls
     Button? _repair;
     LineEdit? _below;
     Label? _hint;
-    bool _searched;   // the one scene search per character (after that, NodeAdded tells us)
-    RanchingActionView? _added;   // a ranching page the game just added (the page was opened)
+    Label? _overview;   // the game's "Land Overview" title
+    Button? _open;      // the Meow Ranch button next to it
+    readonly PageFinder<RanchingActionView> _finder = new();   // the ranching page, when it is opened
     bool _logged;
 
-    public PageControls(Func<MeowRanch.Settings> settings, Action saved, Func<Texture2D?> petIcon, Func<Texture2D?> repairIcon, Action<string> log)
+    public PageControls(Func<MeowRanch.Settings> settings, Action saved, Func<Texture2D?> petIcon, Func<Texture2D?> repairIcon,
+        Action toggleWindow, Action<string> log)
     {
+        _toggleWindow = toggleWindow;
         _settings = settings;
         _saved = saved;
         _petIcon = petIcon;
         _repairIcon = repairIcon;
         _log = log;
-        // the game builds the ranching page when it is opened: pick it up the moment it is added, instead of
-        // waiting for the next search
-        Ui.Tree.NodeAdded += n => { if (n is RanchingActionView view) _added = view; };
     }
 
     /// <summary>Every frame while a character is open.</summary>
@@ -70,12 +72,18 @@ sealed class PageControls
     /// <summary>Take the switches away (the character closed).</summary>
     public void Remove()
     {
+        Clear();
+        _finder.Reset();
+    }
+
+    void Clear()
+    {
         if (_pet != null && GodotObject.IsInstanceValid(_pet)) _pet.QueueFree();
         if (_repairRow != null && GodotObject.IsInstanceValid(_repairRow)) _repairRow.QueueFree();
-        _pet = null; _repairRow = null; _repair = null; _below = null; _hint = null;
+        if (_open != null && GodotObject.IsInstanceValid(_open)) _open.QueueFree();
+        _pet = null; _repairRow = null; _repair = null; _below = null; _hint = null; _open = null; _overview = null;
         _view = null; _petButton = null; _timer = null; _titleLabel = null;
         _widths.Clear();
-        _searched = false;
     }
 
     bool Valid(Node? n) => n != null && GodotObject.IsInstanceValid(n) && n.IsInsideTree();
@@ -85,18 +93,7 @@ sealed class PageControls
     {
         if (Valid(_view) && Valid(_pet) && Valid(_repairRow)) return true;
 
-        if (_added != null && GodotObject.IsInstanceValid(_added) && _added.IsInsideTree() && _added.IsNodeReady())
-        {
-            _view = _added;
-            _added = null;
-        }
-        else
-        {
-            // once per character, in case the page was already there; after that NodeAdded catches every new one
-            if (_searched) return false;
-            _searched = true;
-            _view = GameAccess.FindNode<RanchingActionView>(Ui.Tree.Root);
-        }
+        _view = _finder.Next();
         if (_view == null) return false;
         _petButton = typeof(RanchingActionView).GetProperty("PetAllButton", Hidden)?.GetValue(_view) as Control;
         _timer = typeof(RanchingActionView).GetProperty("NextMaintenanceInLabel", Hidden)?.GetValue(_view) as Control;
@@ -155,16 +152,39 @@ sealed class PageControls
         _hint.Modulate = new Color(1, 1, 1, 0.6f);
         _repairRow.AddChild(_hint);
         _timer.AddChild(_repairRow);
+
+        // the Meow Ranch button, on the "Land Overview" title (the label whose text is that title)
+        _overview = FindLabel(_view, "Land Overview");
+        if (_overview != null)
+        {
+            _open = Ui.Btn("Meow Ranch", _toggleWindow);
+            _open.TopLevel = true;
+            _open.Name = "MeowRanchButton";
+            _open.FocusMode = Control.FocusModeEnum.None;
+            _open.Icon = _petIcon();   // Meow Ranch's icon (the ranching skill's)
+            _open.AddThemeConstantOverride("icon_max_width", 20);
+            Ui.UseKitTheme(_open);
+            _overview.AddChild(_open);
+        }
         return true;
+    }
+
+    static Label? FindLabel(Node root, string text)
+    {
+        foreach (Node child in root.GetChildren())
+        {
+            if (child is Label l && l.Text == text) return l;
+            if (FindLabel(child, text) is { } found) return found;
+        }
+        return null;
     }
 
     void Remove(bool keepView)
     {
         RanchingActionView? view = _view;
         Control? pet = _petButton, timer = _timer;
-        bool searched = _searched;
-        Remove();
-        if (keepView) { _view = view; _petButton = pet; _timer = timer; _searched = searched; }
+        Clear();
+        if (keepView) { _view = view; _petButton = pet; _timer = timer; }
     }
 
     // A small green-when-on toggle with a picture (or a letter if the game's picture is missing).
@@ -233,6 +253,21 @@ sealed class PageControls
     void Place()
     {
         MeowRanch.Settings s = _settings();
+
+        // Meow Ranch button: at the right end of the Land Overview title's row, centred on the title
+        if (_open != null && _overview != null && GodotObject.IsInstanceValid(_open) && GodotObject.IsInstanceValid(_overview))
+        {
+            bool shown = _overview.IsVisibleInTree();
+            if (_open.Visible != shown) _open.Visible = shown;
+            if (shown)
+            {
+                Rect2 title = _overview.GetGlobalRect();
+                float right = _overview.GetParentControl() is { } row ? row.GetGlobalRect().End.X : title.End.X;
+                Vector2 size = _open.GetCombinedMinimumSize();
+                if (_open.Size != size) _open.Size = size;
+                _open.GlobalPosition = new Vector2(right - size.X, title.Position.Y + (title.Size.Y - size.Y) / 2f);
+            }
+        }
 
         // Auto pet: left of Pet All, centred on it
         Button pet = _pet!;

@@ -1,58 +1,81 @@
 # Meow Core
 
-Inspired by SEMI Core and its submods by Psycast and TehAlpacalypse; see Credits in the [root README](../README.md).
+The shared base for the Meow mods. A feature mod references Meow Core, gets a card in the **Meow Core** menu, and uses
+the helpers below so that every mod looks and behaves the same. Meow Core works with both the Astrolabe Loader and the
+Melvor Mod Loader.
 
-The shared base for my Melvor Idle 2 mods. Feature mods (Meow Open, Meow Sell, ...) reference it and plug into its menu.
-Works with the Astrolabe Loader or Melvor Mod Loader (see the [root README](../README.md)), with the same look on both:
-Astrolabe's UI kit is compiled into MeowCore (see `Kit/`), the way Astrolabe's own mods carry it.
+Inspired by SEMI Core. See Credits in the [root README](../README.md).
 
-## What lives here
+## Making a feature mod
 
-| File | What it is |
-|---|---|
-| `MeowcoreMod.cs` | The mod itself: the **Meow Core** entry in the game's top bar (a copy of the Guide entry with the game's cat icon) and the **Meow Core menu**: one card per registered feature. |
-| `MeowcoreApi.cs` | What feature mods call: `RegisterFeature`, `ShowMenu`, `CloseMenu`, `CloseAll`, `Log`. |
-| `Kit/` | The [Astrolabe UI kit](https://github.com/Astrolabe-Melvor/loader/tree/main/Kit) by Elocrypt (MIT, see `Kit/LICENSE`), copied unchanged from commit `448b8ec`: `using Astrolabe.UI;` gives `Kit` (theme, `Btn`, `Check`, `Label`, `Box`, ...) and `KitWindow`. To update it, replace those files with a newer copy. `KitWindow.Meow.cs` is ours: the few window extras Meow Core needs (fixed size, placing). |
-| `Ui/Windows.cs` | `IWin`: the kit window, always fitted to its content (no resize grip, no scroll bar). |
-| `Ui/Ui.cs` | `Ui.MakeWindow`, controls (`Btn`, `Check`, `Number`, `Heading`, `Hint`, `Dim`, `Indent`, `Icon`), `StyleToggle` (green-when-on tiles), `LockBadge`, `Toast`. |
-| `Ui/ItemGrid.cs` | `ItemGrid`: the green on/off item tiles with lock badges, built once and then only refreshed or filtered (`SetItems`, `Refresh`, `Filter`, `Dimmed`, `Scrolled(rows)` for long lists). |
-| `RecentEvents.cs` | `RecentEvents.Post(game, title, text, icon, items, more, log)`: an entry in the game's Recent Events list, with item icons, in Meow Core's filter category. |
-| `EventFilter.cs` | Adds the **Meow Core** row to the game's own Recent Events **Event Filtering** list, under "Item Lost due to Bank Full". |
-| `Game/GameSession.cs` | `GameSession.Current`, `Opened` / `Closed` events: Meow Core notices a character opening or closing once and tells every mod. |
-| `Game/GameBank.cs` | The open character's bank: `Quantity`, `IsLocked`, `LockedItems`, `IsFull`, `Snapshot` / `Gained`, `Lock`, and main-thread events `ItemGained`, `LockChanged`, `StacksChanged` (hooked per character, unhooked on close). |
-| `Game/MainThread.cs` | `MainThread.Post(action)`: hand work from the game's background threads to the main thread (run at Meow Core's next frame). |
-| `Game/ItemText.cs` | Item wording: `Name`, `Count` ("5x Bird Nests"), `List`, `RarestFirst`. |
-| `Game/DropTables.cs` | `DropTables.GetShares(openable)` / `ShareOf`: each reward's chance per open, from the game's own drop table (`OpenableCapability.AlwaysDrops` and `DropTable`). |
-| `Settings.cs` | `CharacterSettings<T>` (per-save JSON in a mod's folder, keyed by save ID, with the character name as a fallback) and `MeowcoreSettings` (Meow Core's own: `mods\MeowCore\settings.json`). |
+**1. Project.** Copy `MeowOpen.csproj` into a new folder `mods\MyMod\` and reference Meow Core:
 
-Put anything that more than one mod will use here.
+```xml
+<ProjectReference Include="..\MeowCore\MeowCore.csproj"><Private>false</Private></ProjectReference>
+```
 
-## Writing a feature mod
+Keep `Private=false`. If a second copy of `MeowCore.dll` ends up in your folder, the loader loads it as a second mod.
 
-1. New folder `mods\MyMod\` with a csproj like `MeowOpen.csproj`: the game/loader/Godot references, plus
-   ```xml
-   <ProjectReference Include="..\MeowCore\MeowCore.csproj"><Private>false</Private></ProjectReference>
-   ```
-   `Private=false` matters: the loader puts every mod in one load context, and a second copy of `MeowCore.dll`
-   in your folder would be loaded as a second mod.
-2. In `OnLoad`:
-   ```csharp
-   MeowcoreApi.RegisterFeature("mymod", "My Mod", "One line about what it does.",
-       icon: () => someTexture, open: ShowMyWindow, enabled: () => settings.Enabled);
-   // enabled: the menu entry is green while on, grey while off (optional; status: () => "..." adds a dim line)
-   ```
-3. Windows: `IWin win = Ui.MakeWindow("My Mod", 0, onClosed: Save);` then fill `win.Body`, and in `ShowMyWindow` call `MeowcoreApi.CloseMenu(); win.Open();`.
-   The top-bar button closes every window made this way (each runs its `onClosed` once).
-4. Notices: `RecentEvents.Post(game, "My Mod", RecentEvents.Escape(text), icon, items, log: ctx.Log)`; if it returns
-   false, fall back to `Ui.Toast(...)`.
-5. Settings: `new CharacterSettings<MySettings>(ctx.Directory)` then `Load(game)` / `Save(game, s)`.
-6. Characters and the bank: subscribe in `OnLoad` to `GameSession.Opened` / `Closed` (load and save settings
-   there) and to `GameBank.ItemGained` / `LockChanged` / `StacksChanged`; they run on the main thread and Meow Core
-   cleans up the game hooks itself when a character closes.
+**2. Menu card.** In `OnLoad`:
+
+```csharp
+MeowcoreApi.RegisterFeature("mymod", "My Mod", "One line about what it does.",
+    icon: () => someTexture, open: ShowMyWindow, enabled: () => settings.Enabled);
+```
+
+`enabled` (optional) shows the card green while on and grey while off. `status: () => "..."` adds a dim line.
+
+**3. Window.**
+
+```csharp
+IWin win = Ui.MakeWindow("My Mod", 0, onClosed: Save);   // then fill win.Body
+void ShowMyWindow() { MeowcoreApi.CloseMenu(); win.Open(); }
+```
+
+The Meow Core button in the top bar closes every window made this way.
+
+**4. Settings.** `new CharacterSettings<MySettings>(ctx.Directory)`, then `Load(game)` and `Save(game, s)`.
+Settings are kept per save.
+
+**5. Characters and the bank.** Subscribe once in `OnLoad`:
+
+- `GameSession.Opened` / `Closed`: load and save your settings here.
+- `GameBank.ItemGained`, `LockChanged`, `StacksChanged`.
+
+These events run on the main thread. Meow Core unhooks the game when a character closes.
+
+**6. Notices.** `RecentEvents.Post(game, "My Mod", RecentEvents.Escape(text), icon, items, log: ctx.Log)` adds an
+entry to the game's Recent Events. If it returns false, use `Ui.Toast(...)` instead.
+
+## What you can use
+
+**Menu and logging:** `MeowcoreApi`
+- `RegisterFeature`, `ShowMenu`, `CloseMenu`, `CloseAll`, `Log`
+
+**Windows and controls:** `Ui`, in `Ui/`
+- `Ui.MakeWindow`, `Ui.Toggle`: windows that always fit their content.
+- `Btn`, `Check`, `Number`, `Heading`, `Hint`, `Dim`, `Indent`, `Icon`, `Spacer`, `LoadTexture`, `Toast`
+- `StyleToggle`: a tile that is green while on. `LockBadge`: the bank lock mark.
+- `CheckBoxes`: a list of settings checkboxes (`Add`, `Refresh`).
+- `ItemGrid`: on/off item tiles with lock badges, plus filtering and scrolling.
+- `PriorityIcons`: a priority list of icon tiles. Drag to reorder, click to switch one off.
+- `PageFinder<T>`: gets one of the game's pages as soon as it opens, without searching every frame.
+
+**The game:** in `Game/`
+- `GameSession.Current`: the open character.
+- `GameBank`: `Quantity`, `IsLocked`, `LockedItems`, `IsFull`, `Lock`, `Snapshot` / `Gained`
+- `ItemText`: item wording, such as `Count` ("5x Bird Nests") and `List`.
+- `DropTables`: each reward's chance per open, read from the game's drop tables.
+- `ToolbeltLists`: keeps a skill's toolbelt slots filled by priority, with its settings panel. Meow Farm and Meow Ranch use it.
+- `MainThread.Post(action)`: runs code on the main thread when it's called from a game background thread.
+- `Ids.Local(id)`: an id without its namespace.
+
+**UI kit:** `using Astrolabe.UI;` gives you `Kit` and `KitWindow`. They come from the
+[Astrolabe UI kit](https://github.com/Astrolabe-Melvor/loader/tree/main/Kit) by Elocrypt (MIT), copied unchanged into
+`Kit/`. Update it by replacing those files. `KitWindow.Meow.cs` is Meow Core's own addition.
+
+If more than one mod needs some code, put it in Meow Core.
 
 ## Load order
 
-Astrolabe loads every `mods\*\*.dll`, sorted by full path (case-insensitive), into one shared load context that can
-resolve DLLs from every mod folder, and calls each mod's `OnLoad` as it goes. `mods\MeowCore` sorts before
-`mods\MeowOpen` and `mods\MeowSell` ("meowc" < "meowo" < "meows"). The API doesn't depend on that anyway: registrations made before Meowcore's
-`OnLoad` are kept, and log lines are held until it has started.
+Load order doesn't matter. Calls a mod makes before Meow Core has loaded are kept and run once it starts.

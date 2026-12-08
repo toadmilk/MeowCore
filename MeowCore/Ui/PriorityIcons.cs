@@ -1,9 +1,8 @@
 using System;
 using System.Collections.Generic;
 using Godot;
-using Meowcore;
 
-namespace MeowFarm;
+namespace Meowcore;
 
 /// <summary>
 /// A priority list shown as rows of icon tiles (first tile = highest priority). Drag a tile onto another to move it
@@ -12,7 +11,7 @@ namespace MeowFarm;
 /// Dragging is done by hand from the tiles' own input (a press gives the tile the mouse until it is released),
 /// so it needs no Godot script class.
 /// </summary>
-sealed class PriorityIcons
+public sealed class PriorityIcons
 {
     public sealed record Entry(string Id, Texture2D? Icon, string Tooltip, bool Dim = false);
 

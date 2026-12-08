@@ -51,13 +51,11 @@ public partial class MeowFarm
     GrainMillView? _millView;
     PanelContainer? _millPanel;
     bool _millShown, _millLogged;
-    bool _millSearched;   // the one scene search per character (after that, NodeAdded tells us)
-    GrainMillView? _millAdded;   // a mill page the game just added (the page was opened)
-    bool _millWatching;
+    PageFinder<GrainMillView>? _millFinder;   // the mill page, when it is opened
 
     void MillOpened()
     {
-        _millSearched = false;
+        _millFinder?.Reset();
         _mill = _farming?.GrainMill;
         if (_mill == null) return;
         _millProducedHandler = (_, _) => _millProduced = true;
@@ -71,12 +69,7 @@ public partial class MeowFarm
         // game computes it, and the character only counts as open after), so its Mill Farm harvests were never
         // heard. Treat loading as a harvest: top the stored goods up once from what the night brought in.
         _millHarvested = true;
-        if (!_millWatching)
-        {
-            // the game builds the mill page when it is opened: pick it up the moment it is added
-            _millWatching = true;
-            Ui.Tree.NodeAdded += n => { if (n is GrainMillView view) _millAdded = view; };
-        }
+        _millFinder ??= new PageFinder<GrainMillView>();
         _millHarvestHandler = (_, e) =>
         {
             // only crops the mill stores (the Mill Farm's: Wheat, Sugarcane, Corn, Flax)
@@ -225,18 +218,7 @@ public partial class MeowFarm
             if (_millPanel == null || !GodotObject.IsInstanceValid(_millPanel)
                 || _millView == null || !GodotObject.IsInstanceValid(_millView) || !_millView.IsInsideTree())
             {
-                if (_millAdded != null && GodotObject.IsInstanceValid(_millAdded) && _millAdded.IsInsideTree() && _millAdded.IsNodeReady())
-                {
-                    _millView = _millAdded;
-                    _millAdded = null;
-                }
-                else
-                {
-                    // once per character, in case the page was already there; after that NodeAdded catches every new one
-                    if (_millSearched) return;
-                    _millSearched = true;
-                    _millView = GameAccess.FindNode<GrainMillView>(Ui.Tree.Root);
-                }
+                _millView = _millFinder?.Next();
                 if (_millView == null) return;
                 if (_millPanel != null && GodotObject.IsInstanceValid(_millPanel)) _millPanel.QueueFree();
                 _millPanel = new PanelContainer { TopLevel = true, Name = "MeowMillPanel", ThemeTypeVariation = "Card" };
@@ -277,10 +259,10 @@ public partial class MeowFarm
         var title = new HBoxContainer();
         title.AddThemeConstantOverride("separation", Ui.IconGap);
         // the Flour product's picture (the same one as its icon below)
-        Texture2D? flour = _mill.ActiveRecipes.Values.FirstOrDefault(r => LocalId(r.Recipe.Id) == "Flour")?.Recipe.Icon;
+        Texture2D? flour = _mill.ActiveRecipes.Values.FirstOrDefault(r => Ids.Local(r.Recipe.Id) == "Flour")?.Recipe.Icon;
         title.AddChild(Ui.Icon(flour ?? _mill.ActiveRecipes.Values.FirstOrDefault()?.Recipe.Icon ?? _icon, 24));
         title.AddChild(new Label { Text = "Meow Mill", VerticalAlignment = VerticalAlignment.Center });
-        title.AddChild(Spacer());
+        title.AddChild(Ui.Spacer());
         var options = new VBoxContainer();   // dimmed while auto mill is off
         options.AddThemeConstantOverride("separation", 8);
         void Dim() => options.Modulate = new Color(1, 1, 1, s.Enabled ? 1f : 0.6f);
@@ -317,7 +299,7 @@ public partial class MeowFarm
         sw.TooltipText = "Picks the product by your priority. It only switches when a product is finished or the current "
             + "one can't be made, so no progress is lost.";
         switchRow.AddChild(sw);
-        switchRow.AddChild(Spacer());
+        switchRow.AddChild(Ui.Spacer());
         var priority = new OptionButton { TooltipText = "Custom order: the first product the mill can make.\nFewest in bank: the product you have the least of." };
         priority.AddItem("Custom order");
         priority.AddItem("Fewest in bank");

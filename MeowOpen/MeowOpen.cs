@@ -52,7 +52,7 @@ public class MeowOpen : IMod
     IWin? _win;
     ItemGrid? _grid;
     Game? _gridGame;   // the character the grid's tiles were built for
-    readonly List<(BaseButton box, Func<bool> get)> _checks = new();
+    readonly CheckBoxes _checks = new();
 
     public void OnLoad(ModContext ctx)
     {
@@ -184,7 +184,7 @@ public class MeowOpen : IMod
     {
         if (_game == null) return;
         if (_win is not { Valid: true }) BuildWindow();
-        foreach (var (box, get) in _checks) if (GodotObject.IsInstanceValid(box)) box.SetPressedNoSignal(get());
+        _checks.Refresh();
         RebuildGrid();
         MeowcoreApi.CloseMenu();
         _win!.Open();   // MeowCore centres it when it is opened from the menu
@@ -210,9 +210,9 @@ public class MeowOpen : IMod
         var top = new HBoxContainer();
         top.AddThemeConstantOverride("separation", 16);
         body.AddChild(Ui.Indent(top, 8));   // a little in from the window's left edge
-        top.AddChild(MakeCheck("Auto open", () => _settings.Enabled, SetEnabled));
-        top.AddChild(MakeCheck("Keep one of each", () => _settings.KeepOne, v => { _settings.KeepOne = v; SaveSettings(); }));
-        top.AddChild(MakeCheck("Show notifications", () => _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); }));
+        top.AddChild(_checks.Add("Auto open", () => _settings.Enabled, SetEnabled));
+        top.AddChild(_checks.Add("Keep one of each", () => _settings.KeepOne, v => { _settings.KeepOne = v; SaveSettings(); }));
+        top.AddChild(_checks.Add("Show notifications", () => _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); }));
 
 
         // the grid sits straight in the body: no scrolling, the window fits it
@@ -231,13 +231,6 @@ public class MeowOpen : IMod
         actions.AddChild(note);
     }
 
-    Control MakeCheck(string label, Func<bool> get, Action<bool> changed)
-    {
-        BaseButton box = Ui.Check(label, get(), changed);
-        box.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
-        _checks.Add((box, get));
-        return box;
-    }
 
     // The "Auto open" switch. Off: nothing is opened and the grid is dimmed. On again: open what is waiting.
     void SetEnabled(bool on)
