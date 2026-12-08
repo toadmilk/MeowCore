@@ -51,6 +51,7 @@ public partial class MeowFarm
     GrainMillView? _millView;
     PanelContainer? _millPanel;
     bool _millShown, _millLogged;
+    bool _millWarned;   // "Grain mill stopped" was sent; again only after it has run since
     PageFinder<GrainMillView>? _millFinder;   // the mill page, when it is opened
     Follow? _millFollow;                      // keeps the panel next to the mill page
 
@@ -96,6 +97,7 @@ public partial class MeowFarm
         _millPanel = null;
         _millView = null;
         _millShown = false;
+        _millWarned = false;
         _millFollow?.Clear();
     }
 
@@ -151,6 +153,14 @@ public partial class MeowFarm
         // Toggle Grain Mill: start it again when it has stopped and the product can be made
         if (!mill.IsActive && mill.SelectedRecipe is { } selected && mill.CanCreateRecipe(selected))
             mill.ToggleGrainMillTimer(true);
+
+        // still stopped: nothing it may make can be made with what's stored
+        if (mill.IsActive) _millWarned = false;
+        else if (!_millWarned && _game != null)
+        {
+            _millWarned = true;
+            if (_settings.ShowNotifications) RecentEvents.Notice(_game, Title, "Grain mill stopped: nothing to make.", _icon, _ctx.Log);
+        }
     }
 
     // The mill's products in the order they should be tried: your order, or fewest of the product in the bank.

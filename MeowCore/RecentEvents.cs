@@ -54,6 +54,13 @@ public static class RecentEvents
         }
     }
 
+    /// <summary>A one-line notice: <paramref name="icon"/> inline before the plain <paramref name="text"/>, in Recent
+    /// Events, or a toast if the game refused it.</summary>
+    public static void Notice(Game game, string title, string text, Texture2D? icon, Action<string>? log = null)
+    {
+        if (!Post(game, title, Icon(icon) + Escape(text), icon, log: log)) Ui.Toast(text, icon);
+    }
+
     /// <summary>"[icon] <b>1,234x</b> Name" for each item, comma separated, as BBCode.</summary>
     public static string ItemList(IEnumerable<(Item item, long qty)> items) =>
         string.Join(", ", items.Select(x => $"{ItemIcon(x.item)}{Count(x.item, x.qty)}"));

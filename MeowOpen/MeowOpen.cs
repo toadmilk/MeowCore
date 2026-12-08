@@ -39,6 +39,8 @@ public class MeowOpen : IMod
 
     // items the bank's events flagged (deduplicated), opened in one pass on the next frame; all on the main thread
     readonly HashSet<Item> _pending = new(ReferenceEqualityComparer.Instance);
+    readonly Once _once = new();   // problems already reported (bank full)
+    const string BankFull = "full";
     bool _gridDirty;
 
     // the selected item ids as a set, for quick lookups; _settings.Items stays the saved list
@@ -69,7 +71,11 @@ public class MeowOpen : IMod
             // unlocking a selected item's stack opens it right away
             if (!stack.IsLocked && !stack.IsPlaceholder && IsSelected(stack.Item)) _pending.Add(stack.Item);
         };
-        GameBank.StacksChanged += () => _gridDirty = true;
+        GameBank.StacksChanged += () =>
+        {
+            _gridDirty = true;
+            if (!GameBank.IsFull && _once.Resolved(BankFull)) QueueSelected();   // room again: open what waited
+        };
 
         MeowcoreApi.RegisterFeature("meowopen", Title, "Opens chests and other openables.",
             icon: FirstOpenableIcon,
@@ -104,6 +110,7 @@ public class MeowOpen : IMod
         _game = null;
         _openables = new();
         _pending.Clear();
+        _once.Clear();
         _gridDirty = false;
         _gridGame = null;
     }
@@ -120,7 +127,12 @@ public class MeowOpen : IMod
     {
         if (GameBank.Entity is not { } bank || !_settings.Enabled || !IsSelected(item)) return;
         if (GameBank.IsLocked(item)) return;      // locked stacks are never opened
-        if (GameBank.IsFull) return;
+        if (GameBank.IsFull)
+        {
+            if (_once.First(BankFull) && _settings.ShowNotifications && _game != null)
+                RecentEvents.Notice(_game, Title, $"Bank full: can't open {ItemText.Name(item, 2)}.", item.Icon, _ctx.Log);
+            return;
+        }
 
         int qty = GameBank.Quantity(item);
         if (_settings.KeepOne) qty--;

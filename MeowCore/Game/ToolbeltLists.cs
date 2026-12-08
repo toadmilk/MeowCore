@@ -206,6 +206,34 @@ public sealed class ToolbeltLists
                 entity.ToolbeltEquipping.UnequipSlot(free[i].Slot);   // the slot's unequip button
     }
 
+    /// <summary>Puts the first of <paramref name="best"/> you have into one toolbelt slot (by the slot's id without
+    /// its namespace, such as "MiningTool"), with the toolbelt's own equip button. Nothing happens when that item is
+    /// already there or you have none of them. Returns whether the slot holds one of them afterwards.</summary>
+    /// <param name="entity">The skill whose toolbelt it is.</param>
+    /// <param name="slotId">The slot's id without its namespace.</param>
+    /// <param name="best">The items wanted, best first.</param>
+    /// <param name="all">Put in every one of the item in the bank, and top it up when it is already there (for
+    /// items that are used up, like potions); otherwise one.</param>
+    public static bool EquipFirst(IToolbeltEntity entity, string slotId, IEnumerable<Item> best, bool all = false)
+    {
+        ToolbeltSlot? slot = entity.Toolbelt?.Config.ToolbeltSlots.FirstOrDefault(s => Ids.Local(s.Id) == slotId);
+        if (slot == null || slot.UnlockRequirements?.AreMet == false) return false;
+        if (!entity.Toolbelt!.TryGetActiveSlot(slot, out IActiveToolbeltSlot? active) || active == null) return false;
+        Item? current = active.Equipped?.Item;
+        foreach (Item item in best)
+        {
+            if (ReferenceEquals(current, item))
+            {
+                if (all) Put(entity, item, slot);
+                return true;
+            }
+            if (GameBank.Quantity(item) <= 0 || Tool(item)?.Requirements?.AreMet == false) continue;
+            entity.ToolbeltEquipping.EquipItem(item, all ? GameBank.Quantity(item) : 1, slot);
+            return true;
+        }
+        return false;
+    }
+
     // The toolbelt's equip button, with everything of the item in the bank.
     static void Put(IToolbeltEntity entity, Item item, ToolbeltSlot slot)
     {
@@ -258,7 +286,8 @@ public sealed class ToolbeltLists
         box.AddChild(PriorityRow.Make(def.Name, on, setOn,
             def.Sorts.Select(p => p.Label).ToList(), Array.FindIndex(def.Sorts, p => p.Id == priority),
             i => setPriority(def.Sorts[i].Id), reset, saved, redraw,
-            "Custom order: the first item you have, in the icons' order.\nOther choices: the item with the most of that bonus."));
+            "Custom order: the first item you have, in the icons' order.\nOther choices: the item with the most of that bonus.",
+            checkWidth: 100));   // Potions and Utility line up
 
         var byId = items.ToDictionary(i => i.Id);
         box.AddChild(new PriorityIcons(order, disabled, id =>

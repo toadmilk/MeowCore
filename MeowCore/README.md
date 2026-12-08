@@ -46,6 +46,8 @@ These events run on the main thread. Meow Core unhooks the game when a character
 
 **6. Notices.** `RecentEvents.Post(game, "My Mod", RecentEvents.Escape(text), icon, items, log: ctx.Log)` adds an
 entry to the game's Recent Events. If it returns false, use `Ui.Toast(...)` instead.
+`RecentEvents.Notice(game, "My Mod", text, icon)` is the one-line version, with the toast built in. `Once` sends a
+problem's notice once, and again only after `Resolved`.
 
 ## What you can use
 
@@ -61,15 +63,18 @@ entry to the game's Recent Events. If it returns false, use `Ui.Toast(...)` inst
 - `PriorityIcons`: a priority list of icon tiles. Drag to reorder, click to switch one off.
 - `DragReorder`: drag panels or rows by a handle to reorder them.
 - `PriorityRow.Make`: the row above a priority list: on/off checkbox, sort dropdown and Reset.
-- `PageFinder<T>`: hands you one of the game's pages when the game builds it (call `Search()` when a character opens).
+- `PageFinder<T>`: hands you one of the game's pages when the game builds it (call `Search()` when a character opens); `accept` picks one page when the game reuses a view.
+- `PageButton<T>`: a button that opens your window from a game page, in the look of the game's category buttons, dark green while open. By default it sits left of a category bar (`T`); `Beside`, `Right` and `Text` put it elsewhere.
+- `Hidden.Get(obj, name)`: reads one of the game's non-public properties.
 - `Follow`: keeps a control of yours lined up with one of the game's, re-placing it only when that one moves, resizes, shows or redraws.
 
 **The game:** in `Game/`
 - `GameSession.Current`: the open character.
-- `GameBank`: `Quantity`, `IsLocked`, `LockedItems`, `IsFull`, `Lock`, `Snapshot` / `Gained`
+- `GameBank`: `Quantity`, `IsLocked`, `LockedItems`, `IsFull`, `HasRoomFor`, `Lock`, `Snapshot` / `Gained`
 - `ItemText`: item wording, such as `Count` ("5x Bird Nests") and `List`.
 - `DropTables`: each reward's chance per open, read from the game's drop tables.
 - `ToolbeltLists`: keeps a skill's toolbelt slots filled by priority, with its settings panel. Meow Farm and Meow Ranch use it.
+  `ToolbeltLists.EquipFirst` puts the first item you have from a list into one slot (Meow Runecraft's pickaxe).
 - `MainThread.Post(action)`: runs code on the main thread when it's called from a game background thread.
 - `Ids.Local(id)`: an id without its namespace.
 

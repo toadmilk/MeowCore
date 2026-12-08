@@ -77,7 +77,7 @@ public partial class MeowFarm : IMod
     Game? _game;
     FarmingEntity? _farming;
     Texture2D? _icon;
-    PageButton? _page;
+    PageButton<FarmingCategorySelect>? _page;
 
     // Nothing is polled. The game's farming events (a seed planted, a crop grown or harvested, a plot composted,
     // automation costs paid, a seed unlocked, a plot bought) and bank gains of the items farming uses (seeds, crops,
@@ -104,7 +104,7 @@ public partial class MeowFarm : IMod
         _ctx = ctx;
         _store = new CharacterSettings<Settings>(ctx.Directory);
         ctx.Frame += OnFrame;
-        _page = new PageButton(() => _icon, () => _win is { Valid: true, Visible: true }, ToggleWindow, ctx.Log);
+        _page = new PageButton<FarmingCategorySelect>("MeowFarm", () => _icon, () => _win is { Valid: true, Visible: true }, ToggleWindow, ctx.Log);
 
         GameSession.Opened += OnCharacterOpened;
         GameSession.Closed += OnCharacterClosed;

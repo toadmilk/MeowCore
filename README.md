@@ -21,6 +21,9 @@ Each mod is separate and highly customisable, so you can automate as much or as 
 ![Meow Farm](docs/meow-farm.png)
 - **Meow Ranch** (`MeowRanch/`): repairs enclosures, pets and buys animals, and feeds treats. Repairs enclosures
   you can afford once maintenance drops below a % you pick (75% by default, which is the recommended level), and pets animals that want it. When an animal dies, fills its enclosure by priority (custom order, XP, GP, fewest in bank or Fertiliser) without going below a gold floor. Feeds treats only while you have plenty, and keeps the ranching toolbelt filled.
+- **Meow Runecraft** (`MeowRunecraft/`): once you craft a rune, keeps crafting runes at the ratios
+  you set, using rune packs when they give more. Can take the ratios from a loadout's spell and imbuement, mine
+  essence when it runs out, and keep the toolbelt's potion, utility and Runegrafter slots filled.
 
 ## Requirements
 

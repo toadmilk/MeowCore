@@ -60,6 +60,10 @@ public static class GameBank
     /// <summary>Whether every bank slot is taken (a new kind of item would not fit).</summary>
     public static bool IsFull => Entity != null && Entity.Inventory.Stacks.Count >= Entity.Inventory.MaxStacks;
 
+    /// <summary>Whether <paramref name="item"/> fits: it already has a stack (or placeholder), or a slot is free.</summary>
+    public static bool HasRoomFor(Item item) =>
+        Entity != null && (!IsFull || Entity.Inventory.Stacks.Any(s => ReferenceEquals(s.Item, item)));
+
     /// <summary>Every item in the bank with its total quantity (placeholders left out).</summary>
     public static Dictionary<Item, long> Snapshot()
     {

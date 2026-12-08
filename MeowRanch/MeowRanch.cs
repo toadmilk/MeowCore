@@ -27,7 +27,7 @@ public partial class MeowRanch : IMod
     public sealed class Settings
     {
         public bool Enabled { get; set; } = true;             // Auto ranch: off = nothing is done
-        public bool ShowNotifications { get; set; } = true;   // the Recent Events notices (an animal not bought: gold floor)
+        public bool ShowNotifications { get; set; } = true;   // the Recent Events notices (an animal not bought: gold floor; can't repair)
         public bool ShowPageToggles { get; set; } = true;     // the pet and repair switches on the ranching page
         public bool AutoRepair { get; set; } = false;
         public int RepairBelow { get; set; } = 75;   // repair once an enclosure's maintenance drops below this %
@@ -79,6 +79,7 @@ public partial class MeowRanch : IMod
     // when the number of animals wanting pets changes (AnimalsWantingPetsChanged). Those set these flags (the game
     // may raise them off the main thread), and the next frame acts on them. Also set on load and on a setting change.
     volatile bool _checkRepair, _checkPet, _checkTools;
+    bool _repairWarned;   // "Can't repair" was sent; again only after a repair or nothing being due
     ToolbeltLists _toolbelt = null!;
     Action? _unwatchTools;
     RanchingPassiveComponent? _watched;
@@ -172,6 +173,7 @@ public partial class MeowRanch : IMod
         _page?.Remove();
         Unwatch();
         _game = null;
+        _repairWarned = false;
         _ranching = null;
         _toolbelt.Clear();
     }
@@ -213,16 +215,34 @@ public partial class MeowRanch : IMod
             .Where(l => l.IsPurchased && l.ActiveEnclosure != null)
             .Select(l => l.ActiveEnclosure!)
             .ToList();
-        if (!enclosures.Any(e => e.Maintenance < below)) return;
+        var due = enclosures.Where(e => e.Maintenance < below).ToList();
+        if (due.Count == 0) { _repairWarned = false; return; }
 
         try
         {
             // at least one enclosure that is below the % can be paid for (otherwise every check would top up
             // the ones above it a little at a time, and rounded-up costs make that wasteful)
-            if (!enclosures.Any(e => e.Maintenance < below && CanAffordRepair(ranch, e))) return;
+            if (!due.Any(e => CanAffordRepair(ranch, e))) { RepairNotice(ranch, due[0]); return; }
+            _repairWarned = false;
             ranch.RepairAllEnclosures();
         }
         catch (Exception ex) { _ctx.Log($"Repair All failed: {ex.Message}"); }
+    }
+
+    // A Recent Events notice, once, when an enclosure is due but nothing can be paid for: what it's short of.
+    void RepairNotice(RanchingPassiveComponent ranch, ActiveRanchingEnclosure enclosure)
+    {
+        if (_repairWarned || _game == null) return;
+        _repairWarned = true;
+        if (!_settings.ShowNotifications) return;
+        using CostTracker costs = ranch.GetRepairCostTracker(enclosure.CurrentEnclosure.Costs, enclosure.Maintenance);
+        string text = "Can't repair.";
+        Texture2D? icon = null;
+        if (costs.Items.FirstOrDefault(i => i.MaxAffordable < 1) is { } item)
+            (text, icon) = ($"Can't repair: out of {ItemText.Name(item.Item, 2)}.", item.Item.Icon);
+        else if (costs.Currencies.FirstOrDefault(c => c.MaxAffordable < 1) is { } money)
+            (text, icon) = ($"Can't repair: not enough {money.Currency.DisplayNameShort?.Text ?? money.Currency.DisplayName.Text}.", money.Currency.Icon);
+        RecentEvents.Notice(_game, Title, text, icon ?? _icon, _ctx.Log);
     }
 
     // The cost of repairing one enclosure, from the game's own repair cost tracker.
