@@ -19,6 +19,9 @@ public static class ItemText
     /// <summary>The item's name, singular or plural for <paramref name="qty"/>.</summary>
     public static string Name(Item item, long qty) => item.DisplayName.GetPluralText((int)Math.Min(qty, int.MaxValue));
 
+    /// <summary>The start of an item tile's tooltip: its name, then how many the bank holds.</summary>
+    public static string Tooltip(Item item) => $"{Name(item, 1)}\n{GameBank.Quantity(item):N0} in bank";
+
     /// <summary>"1,234x Name".</summary>
     public static string Count(Item item, long qty) => $"{qty:N0}x {Name(item, qty)}";
 

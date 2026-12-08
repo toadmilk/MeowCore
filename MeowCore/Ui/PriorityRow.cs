@@ -10,11 +10,19 @@ namespace Meowcore;
 /// </summary>
 public static class PriorityRow
 {
+    /// <param name="label">The checkbox's text.</param>
+    /// <param name="on">Whether the checkbox starts ticked.</param>
+    /// <param name="setOn">Runs when the checkbox changes.</param>
     /// <param name="sorts">The dropdown's choices (none: no dropdown).</param>
+    /// <param name="selected">The dropdown's starting choice.</param>
+    /// <param name="pick">Runs when the dropdown changes.</param>
     /// <param name="reset">Puts the list back to its defaults (null: no Reset button); the panel is redrawn after.</param>
+    /// <param name="saved">Runs after every change.</param>
+    /// <param name="redraw">Redraws the panel.</param>
+    /// <param name="tooltip">What each choice in the dropdown does.</param>
     public static HBoxContainer Make(string label, bool on, Action<bool> setOn,
         IReadOnlyList<string> sorts, int selected, Action<int> pick,
-        Action? reset, Action saved, Action redraw)
+        Action? reset, Action saved, Action redraw, string? tooltip = null)
     {
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", 8);
@@ -23,7 +31,7 @@ public static class PriorityRow
         row.AddChild(check);
         if (sorts.Count > 0)
         {
-            var dropdown = new OptionButton();
+            var dropdown = new OptionButton { TooltipText = tooltip ?? "" };
             foreach (string s in sorts) dropdown.AddItem(s);
             dropdown.Selected = Math.Clamp(selected, 0, sorts.Count - 1);
             dropdown.ItemSelected += i => { pick((int)i); saved(); };

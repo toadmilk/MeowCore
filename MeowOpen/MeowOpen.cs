@@ -215,7 +215,7 @@ public class MeowOpen : IMod
 
 
         // the grid sits straight in the body: no scrolling, the window fits it
-        _grid = new ItemGrid(GridColumns, IsSelected, OnTileToggled);
+        _grid = new ItemGrid(GridColumns, IsSelected, OnTileToggled, tooltip: TileTooltip);
         _gridGame = null;
         body.AddChild(_grid.Root);
 
@@ -232,6 +232,16 @@ public class MeowOpen : IMod
 
 
     // The "Auto open" switch. Off: nothing is opened and the grid is dimmed. On again: open what is waiting.
+    // A tile's tooltip: the item, how many are in the bank, and how many different things it can give.
+    static string TileTooltip(Item item)
+    {
+        string text = ItemText.Tooltip(item);
+        int rewards = DropTables.GetShares(item).Count;
+        if (rewards > 0) text += $"\nCan give {rewards} different item" + (rewards == 1 ? "" : "s");
+        if (GameBank.IsLocked(item)) text += "\nLocked: not opened";
+        return text;
+    }
+
     void SetEnabled(bool on)
     {
         _settings.Enabled = on;

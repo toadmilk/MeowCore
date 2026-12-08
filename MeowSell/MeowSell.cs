@@ -356,14 +356,14 @@ public class MeowSell : IMod
         {
             var ob = new OptionButton { FitToLongestItem = false, ClipText = true, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(150, 0) };
             foreach (string option in def.Options) ob.AddItem(option == All ? $"{def.Name}: All" : $"{def.Name}: {option}");
-            ob.Selected = 0;
+            ob.Selected = def.Default;
             ob.ItemSelected += _ => ApplyFilters();
             filterGrid.AddChild(ob);
             _filters.Add((ob, def));
         }
 
         // 4) the tiles, in a scroll area (there are many items)
-        _grid = new ItemGrid(GridColumns, IsSelected, SetSelected);
+        _grid = new ItemGrid(GridColumns, IsSelected, SetSelected, tooltip: TileTooltip);
         _gridGame = null;
         body.AddChild(_grid.Scrolled(GridRows));
 
@@ -376,6 +376,20 @@ public class MeowSell : IMod
         footer.AddChild(Ui.Dim("Locked items are skipped. Selling waits until this window is closed."));
     }
 
+    // A tile's tooltip: the item, how many are in the bank, and what they sell for.
+    static string TileTooltip(Item item)
+    {
+        int qty = GameBank.Quantity(item);
+        string text = ItemText.Tooltip(item);
+        if (item.SellsFor is { Quantity: > 0 } price)
+        {
+            string unit = price.Currency?.DisplayNameShort?.Text ?? "";
+            text += $"\nSells for {price.Quantity:N0} {unit}".TrimEnd();
+            if (qty > 1) text += $" each ({(long)price.Quantity * qty:N0} {unit})".TrimEnd();
+        }
+        if (GameBank.IsLocked(item)) text += "\nLocked: not sold";
+        return text;
+    }
 
     void SetEnabled(bool on)
     {
@@ -402,7 +416,7 @@ public class MeowSell : IMod
     // ================= search and filters =================
     const string All = "\u0001all";
 
-    sealed record FilterDef(string Name, string[] Options, Func<Item, int, FilterContext, bool> Match);
+    sealed record FilterDef(string Name, string[] Options, Func<Item, int, FilterContext, bool> Match, int Default = 0);
 
     sealed class FilterContext
     {
@@ -430,8 +444,8 @@ public class MeowSell : IMod
         string[] cats = _info.Values.SelectMany(v => v.Categories).Distinct().OrderBy(c => c == "Other").ThenBy(c => c).ToArray();
         yield return new FilterDef("Category", new[] { All }.Concat(cats).ToArray(), (item, i, _) => _info[item].Categories.Contains(cats[i - 1]));
 
-        yield return new FilterDef("Bank", new[] { All, "In bank", "Not in bank" }, (item, i, _) => (GameBank.Quantity(item) > 0) == (i == 1));
-        yield return new FilterDef("Locked", new[] { All, "Locked", "Not locked" }, (item, i, ctx) => ctx.Locked.Contains(item) == (i == 1));
+        yield return new FilterDef("Bank", new[] { All, "In bank", "Not in bank" }, (item, i, _) => (GameBank.Quantity(item) > 0) == (i == 1), Default: 1);   // what you have
+        yield return new FilterDef("Locked", new[] { All, "Locked", "Not locked" }, (item, i, ctx) => ctx.Locked.Contains(item) == (i == 1), Default: 2);   // what can be sold
         yield return new FilterDef("Selected", new[] { All, "Selected", "Not selected" }, (item, i, _) => IsSelected(item) == (i == 1));
     }
 

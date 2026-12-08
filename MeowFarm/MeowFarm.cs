@@ -629,7 +629,7 @@ public partial class MeowFarm : IMod
         _wineFloor.ValueChanged += v => { _settings.WineMinGold = Math.Max(0, (long)v); SaveSettings(); };
         keepRow.AddChild(_wineFloor);
         top.AddChild(keepRow);
-        Label how = Ui.Dim("First icon = highest priority. Drag icons to reorder, click one to turn it off.");
+        Label how = Ui.Dim(PriorityIcons.HowTo);
         how.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         how.HorizontalAlignment = HorizontalAlignment.Right;
         how.VerticalAlignment = VerticalAlignment.Center;
@@ -640,7 +640,7 @@ public partial class MeowFarm : IMod
         _panels.AddThemeConstantOverride("v_separation", 10);
         body.AddChild(_panels);
 
-        Label note = Ui.Dim("Meow Farm only picks each plot's seed and compost and fills the toolbelt; the game's own farming automations still incur the Wine cost. "
+        Label note = Ui.Dim("Meow Farm only picks each plot's seed and compost; the game's own farming automations still incur the Wine cost. "
             + "A plot that is already empty needs planting once by hand. The seeds, compost, toolbelt items and Wine it uses are locked in the bank.");
         note.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         note.CustomMinimumSize = new Vector2(200, 0);

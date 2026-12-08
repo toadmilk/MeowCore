@@ -15,6 +15,9 @@ public sealed class PriorityIcons
 {
     public sealed record Entry(string Id, Texture2D? Icon, string Tooltip, bool Dim = false);
 
+    /// <summary>The note that explains the icons, for under or beside them.</summary>
+    public const string HowTo = "First icon = highest priority. Drag icons to reorder, click one to turn it off.";
+
     const float DragStart = 6f;   // pixels the mouse moves before a press becomes a drag
 
     readonly List<string> _order, _disabled;

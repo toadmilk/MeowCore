@@ -322,7 +322,7 @@ public partial class MeowFarm
                 ? new PriorityIcons.Entry(id, r.Recipe.Icon, MillTooltip(r), Dim: !MillUnlocked(r))
                 : null, SaveSettings, 6, 44).Root);
 
-        Label how = Ui.Dim("First icon = highest priority. Drag icons to reorder, click one to turn it off. "
+        Label how = Ui.Dim(PriorityIcons.HowTo + " "
             + "With Fewest in bank, when Grain is picked, the Grain recipe that gives the most Grain is used.");
         how.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         how.CustomMinimumSize = new Vector2(MillPanelWidth - 30, 0);

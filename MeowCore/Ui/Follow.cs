@@ -17,6 +17,7 @@ public sealed class Follow
 
     public Follow(Action changed) => _changed = changed;
 
+    /// <param name="control">The game's control (null: nothing).</param>
     /// <param name="redraws">Also when it redraws (a label whose text changes without it changing size).</param>
     public void Watch(Control? control, bool redraws = false)
     {

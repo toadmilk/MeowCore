@@ -24,6 +24,7 @@ public sealed class ItemGrid
 
     readonly Func<Item, bool> _isSelected;
     readonly Action<Item, bool> _onToggle;
+    readonly Func<Item, string>? _tooltip;
     readonly int _tile, _gap, _columns;
     readonly GridContainer _grid;
     readonly List<(Item item, Button tile)> _tiles = new();
@@ -34,8 +35,11 @@ public sealed class ItemGrid
     /// <param name="onToggle">The player switched a tile (the item, and whether it is now on).</param>
     /// <param name="tileSize">Tile width and height in pixels.</param>
     /// <param name="gap">Space between tiles in pixels.</param>
-    public ItemGrid(int columns, Func<Item, bool> isSelected, Action<Item, bool> onToggle, int tileSize = 64, int gap = 6)
+    /// <param name="tooltip">A tile's tooltip, worked out each time the mouse moves onto it (null: none).</param>
+    public ItemGrid(int columns, Func<Item, bool> isSelected, Action<Item, bool> onToggle, int tileSize = 64, int gap = 6,
+        Func<Item, string>? tooltip = null)
     {
+        _tooltip = tooltip;
         _columns = columns;
         _isSelected = isSelected;
         _onToggle = onToggle;
@@ -93,6 +97,7 @@ public sealed class ItemGrid
             tile.AddThemeConstantOverride("icon_max_width", _tile * 44 / 64);
             Ui.StyleToggle(tile);
             tile.Toggled += on => _onToggle(captured, on);
+            if (_tooltip != null) tile.MouseEntered += () => tile.TooltipText = _tooltip(captured);   // fresh bank counts
             _grid.AddChild(tile);
             _tiles.Add((item, tile));
         }

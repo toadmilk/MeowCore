@@ -214,8 +214,11 @@ public sealed class ToolbeltLists
     }
 
     // ---------- the panel ----------
-    /// <summary>A "Toolbelt" panel: each list with its switch, priority, Reset button and icons, then a note.
-    /// <paramref name="saved"/> runs after every change; <paramref name="redraw"/> after a Reset.</summary>
+    /// <summary>A "Toolbelt" panel: each list with its switch, priority, Reset button and icons, then a note.</summary>
+    /// <param name="saved">Runs after every change.</param>
+    /// <param name="redraw">Runs after a Reset.</param>
+    /// <param name="columns">Icons per row.</param>
+    /// <param name="tileSize">Icon size in pixels.</param>
     /// <param name="boxed">In a panel of its own (false: just the rows, for a window that has nothing else boxed).</param>
     public Control Panel(Action saved, Action redraw, int columns, int tileSize, bool boxed = true)
     {
@@ -254,7 +257,8 @@ public sealed class ToolbeltLists
         if (items.Count == 0) return;
         box.AddChild(PriorityRow.Make(def.Name, on, setOn,
             def.Sorts.Select(p => p.Label).ToList(), Array.FindIndex(def.Sorts, p => p.Id == priority),
-            i => setPriority(def.Sorts[i].Id), reset, saved, redraw));
+            i => setPriority(def.Sorts[i].Id), reset, saved, redraw,
+            "Custom order: the first item you have, in the icons' order.\nOther choices: the item with the most of that bonus."));
 
         var byId = items.ToDictionary(i => i.Id);
         box.AddChild(new PriorityIcons(order, disabled, id =>
@@ -265,7 +269,7 @@ public sealed class ToolbeltLists
     // An item's tooltip: its name, how many are in the bank, and how many are equipped.
     string Tooltip(Item item)
     {
-        string text = $"{ItemText.Name(item, 1)}\n{GameBank.Quantity(item):N0} in bank";
+        string text = ItemText.Tooltip(item);
         int equipped = _entity()?.Toolbelt?.GetEquippedQuantity(item) ?? 0;
         if (equipped > 0) text += $"\n{equipped:N0} equipped";
         return text;

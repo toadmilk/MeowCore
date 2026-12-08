@@ -12,7 +12,8 @@ using Meowcore;
 namespace MeowRanch;
 
 /// <summary>
-/// Meow Ranch: presses the Ranching page's "Repair All" and "Pet All" buttons for you when they need pressing.
+/// Meow Ranch: presses the Ranching page's "Repair All" and "Pet All" buttons for you when they need pressing,
+/// buys animals and switches treats (MeowRanch.Animals.cs), and keeps the toolbelt filled.
 /// Lives in the MeowCore menu (needs mods\MeowCore).
 /// Both go through the exact calls those buttons make (RanchingActionView's handlers):
 /// Repair All calls RanchingPassiveComponent.RepairAllEnclosures, Pet All calls RanchingPassiveComponent.PetAllAnimals.
@@ -32,10 +33,13 @@ public partial class MeowRanch : IMod
         public int RepairBelow { get; set; } = 75;   // repair once an enclosure's maintenance drops below this %
         public bool AutoPet { get; set; } = false;
         public ToolbeltSettings Toolbelt { get; set; } = new();   // ranching's toolbelt potion and utility slots
-        public Dictionary<string, LandSettings> Lands { get; set; } = new();   // rebuying animals, by land
+        public bool AutoBuy { get; set; } = false;            // buying animals (each land has its own Buy too)
+        public Dictionary<string, LandSettings> Lands { get; set; } = new();   // buying animals, by land
         public List<string> LandOrder { get; set; } = new();  // the enclosures' order in the window (and for buying)
         public long MinGold { get; set; } = 100_000;          // buying animals never takes gold below this
-        public bool ManageTreats { get; set; } = false;       // treats on only with 100 feedings in the bank
+        public bool ManageTreats { get; set; } = true;        // treats on only with enough feedings in the bank
+        public int TreatFeedings { get; set; } = 10;          // the feedings of a treat the bank must hold
+        public int AnimalDefaults { get; set; } = 0;          // 1: treats on, lands read again from the game's checkboxes; 2: 10 feedings
     }
 
     static readonly ToolbeltLists.ListDef RanchPotions = new("Potions", "Potion",
@@ -99,11 +103,11 @@ public partial class MeowRanch : IMod
         GameSession.Opened += OnCharacterOpened;
         GameSession.Closed += OnCharacterClosed;
 
-        MeowcoreApi.RegisterFeature("meowranch", Title, "Keeps your enclosures in good repair and your animals happy.",
+        MeowcoreApi.RegisterFeature("meowranch", Title, "Repairs enclosures, pets and buys animals, and feeds treats.",
             icon: () => _icon,
             open: ShowWindow,
             enabled: () => _settings.Enabled && (_settings.AutoRepair || _settings.AutoPet || _settings.ManageTreats
-                || _settings.Toolbelt.PotionsEnabled || _settings.Toolbelt.UtilityEnabled || _settings.Lands.Values.Any(l => l.Rebuy)));   // green while on and doing something
+                || _settings.Toolbelt.PotionsEnabled || _settings.Toolbelt.UtilityEnabled || (_settings.AutoBuy && _settings.Lands.Values.Any(l => l.Buy))));   // green while on and doing something
     }
 
     void OnCharacterOpened(Game game)
@@ -111,6 +115,18 @@ public partial class MeowRanch : IMod
         _game = game;
         _settings = _store.Load(game);
         _settings.RepairBelow = Math.Clamp(_settings.RepairBelow, 1, 100);
+        _settings.TreatFeedings = Math.Max(1, _settings.TreatFeedings);
+        if (_settings.AnimalDefaults < 1)
+        {
+            _settings.ManageTreats = true;
+            _settings.Lands.Clear();   // each land starts again from the game's own Auto buy checkboxes
+            _settings.AnimalDefaults = 1;
+        }
+        if (_settings.AnimalDefaults < 2)
+        {
+            if (_settings.TreatFeedings == 100) _settings.TreatFeedings = 10;
+            _settings.AnimalDefaults = 2;
+        }
         _ranching = game.Entities.GetAllObjects().OfType<RanchingEntity>().FirstOrDefault();
         if (_ranching == null) _ctx.Log("Ranching not found (game updated?).");
         _icon = Ui.LoadTexture(_ranching?.IconPath);
@@ -268,7 +284,13 @@ public partial class MeowRanch : IMod
         var top = new HBoxContainer();
         top.AddThemeConstantOverride("separation", 16);
         body.AddChild(Ui.Indent(top, 8));
-        top.AddChild(_checks.Add("Auto ranch", () => _settings.Enabled, v => { _settings.Enabled = v; SaveSettings(); UpdateDim(); }));
+        top.AddChild(_checks.Add("Auto ranch", () => _settings.Enabled, v =>
+        {
+            if (!v && _settings.AutoBuy) ClearAutoBuy();   // the game's Auto buy checkboxes Meow Ranch set: off again
+            _settings.Enabled = v;
+            SaveSettings();
+            UpdateDim();
+        }));
         top.AddChild(_checks.Add("Show notifications", () => _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); }));
         top.AddChild(_checks.Add("Toggles on ranching page", () => _settings.ShowPageToggles, v => { _settings.ShowPageToggles = v; SaveSettings(); }));
 
@@ -285,7 +307,6 @@ public partial class MeowRanch : IMod
         repairRow.AddThemeConstantOverride("separation", 16);
         content.AddChild(Ui.Indent(repairRow, 8));
         repairRow.AddChild(_checks.Add("Repair enclosures", () => _settings.AutoRepair, v => { _settings.AutoRepair = v; SaveSettings(); }));
-        repairRow.AddChild(Ui.Spacer());
         var belowRow = new HBoxContainer { SizeFlagsVertical = Control.SizeFlags.ShrinkCenter };
         belowRow.AddThemeConstantOverride("separation", Ui.IconGap);
         belowRow.AddChild(new Label { Text = "when below", VerticalAlignment = VerticalAlignment.Center });

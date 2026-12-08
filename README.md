@@ -19,8 +19,8 @@ Each mod is separate and highly customisable, so you can automate as much or as 
   farming automations per plot type. Also keeps Wine stocked, locks the items it uses and runs the Grain Mill.
   It never plants, harvests or composts itself.
 ![Meow Farm](docs/meow-farm.png)
-- **Meow Ranch** (`MeowRanch/`): keeps your enclosures in good repair and your animals happy. Repairs enclosures
-  you can afford once maintenance drops below a % you pick (75% by default, which is the recommended level), and pets animals that want it. Rebuys animals into each enclosure by priority (custom order, XP, GP, fewest in bank or Fertiliser), feeds treats only while you have plenty, and keeps the ranching toolbelt filled.
+- **Meow Ranch** (`MeowRanch/`): repairs enclosures, pets and buys animals, and feeds treats. Repairs enclosures
+  you can afford once maintenance drops below a % you pick (75% by default, which is the recommended level), and pets animals that want it. When an animal dies, fills its enclosure by priority (custom order, XP, GP, fewest in bank or Fertiliser) without going below a gold floor. Feeds treats only while you have plenty, and keeps the ranching toolbelt filled.
 
 ## Requirements
 
