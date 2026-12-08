@@ -46,6 +46,31 @@ public static class Ui
         return b;
     }
 
+    /// <summary>The reset button's side, about a dropdown's height.</summary>
+    public const int ResetSize = 32;
+
+    /// <summary>A small square reset button with a round arrow, like the ⟲ symbol.</summary>
+    public static Button ResetBtn(Action onPress)
+    {
+        Button b = Btn("", onPress);
+        // one fixed square size everywhere, centred in its row (not stretched to a dropdown's height beside it)
+        b.CustomMinimumSize = new Vector2(ResetSize, ResetSize);
+        b.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
+        // the arrow is drawn, centred by its own geometry (the font's symbol sat off centre whatever was tried);
+        // the button redraws itself on hover and disable, and this is drawn after it
+        b.Draw += () =>
+        {
+            Color color = b.GetThemeColor(b.Disabled ? "font_disabled_color" : b.IsHovered() ? "font_hover_color" : "font_color");
+            Vector2 centre = b.Size / 2;
+            const float r = 7, start = -Mathf.Pi / 3;   // the gap at the top; the arrowhead at its right end, pointing into it
+            b.DrawArc(centre, r, start, start + Mathf.Tau * 0.8f, 32, color, 2, true);
+            var radial = new Vector2(Mathf.Cos(start), Mathf.Sin(start));
+            Vector2 at = centre + radial * r, ahead = new(radial.Y, -radial.X);   // anticlockwise along the circle
+            b.DrawColoredPolygon(new[] { at + ahead * 4, at + radial * 3.5f, at - radial * 3.5f }, color);
+        };
+        return b;
+    }
+
     /// <summary>A heading in the game's bold face.</summary>
     public static Control Heading(string text) => Kit.Heading(text);
 
@@ -100,6 +125,43 @@ public static class Ui
         m.AddChild(child);
         return m;
     }
+
+    /// <summary>A section: an icon and a title on top (in a panel of its own when <paramref name="boxed"/>), added to
+    /// <paramref name="parent"/>. Add the section's rows to the box it returns. <paramref name="pic"/> is the icon, to
+    /// change it later.</summary>
+    public static VBoxContainer Section(Container parent, Texture2D? icon, string title, out TextureRect pic, bool boxed = false)
+    {
+        var box = new VBoxContainer();
+        box.AddThemeConstantOverride("separation", 8);
+        Control panel = box;
+        if (boxed)
+        {
+            panel = new PanelContainer();
+            panel.AddChild(Indent(box, 8, 6, 8, 8));
+        }
+        var head = new HBoxContainer();
+        head.AddThemeConstantOverride("separation", IconGap);
+        pic = Icon(icon, 32);
+        head.AddChild(pic);
+        head.AddChild(new Label { Text = title, VerticalAlignment = VerticalAlignment.Center });
+        box.AddChild(head);
+        parent.AddChild(panel);
+        return box;
+    }
+
+    /// <summary>A card: a panel added to <paramref name="parent"/>, with a box inside for its rows.</summary>
+    public static VBoxContainer Card(Container parent)
+    {
+        var panel = new PanelContainer();
+        var box = new VBoxContainer();
+        box.AddThemeConstantOverride("separation", 10);
+        panel.AddChild(Indent(box, 8, 6, 8, 8));
+        parent.AddChild(panel);
+        return box;
+    }
+
+    public static VBoxContainer Section(Container parent, Texture2D? icon, string title, bool boxed = false) =>
+        Section(parent, icon, title, out _, boxed);
 
     public static TextureRect Icon(Texture2D? tex, float size) => new()
     {

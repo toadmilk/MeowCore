@@ -33,7 +33,7 @@ public partial class MeowRanch
     public sealed class LandSettings
     {
         public bool Buy { get; set; } = false;
-        public string Priority { get; set; } = SortCustom;
+        public string Priority { get; set; } = "fewest";   // saved per land, so only new ones start here
         public List<string> Order { get; set; } = new();      // animal ids, highest first
         public List<string> Disabled { get; set; } = new();   // animals never bought here
     }
@@ -121,7 +121,7 @@ public partial class MeowRanch
 
     void TreatGained(Item item)
     {
-        if (_settings.ManageTreats && ranchTreat(item)) _checkTreats = true;
+        if (ranchTreat(item)) _checkTreats = true;
         bool ranchTreat(Item i) => _ranching?.Passive is { } r
             && Lands(r).Any(l => l.ActiveEnclosure!.ActiveAnimals.Any(a => a.Recipe.Treats.Any(t => t.Item == i)));
     }
@@ -145,7 +145,7 @@ public partial class MeowRanch
         if (_checkTreats)
         {
             _checkTreats = false;
-            try { if (_settings.ManageTreats) Treats(ranch); }
+            try { Treats(ranch); }
             catch (Exception ex) { _ctx.Log($"Treats failed: {ex.Message}"); }
         }
     }
@@ -303,7 +303,8 @@ public partial class MeowRanch
     static bool IsFertiliser(Item item) => Ids.Local(item.Id) == "Fertiliser";
 
     // ---------- treats ----------
-    // Each treat the animals use: on while the bank has enough feedings of it (the Treats list's total), off below that.
+    // Each treat the animals use: off if you switched it off here; otherwise (Use treats) on while the bank has
+    // enough feedings of it (the Treats list's total), off below that. 0 feedings: always on.
     void Treats(RanchingPassiveComponent ranch)
     {
         var treats = Lands(ranch).SelectMany(l => l.ActiveEnclosure!.ActiveAnimals)
@@ -313,8 +314,10 @@ public partial class MeowRanch
         {
             int perFeeding = ranch.GetTreatItemBreakdownPerAnimal(treat).Values.Sum();
             if (perFeeding <= 0) continue;
-            bool on = GameBank.Quantity(treat) >= (long)perFeeding * _settings.TreatFeedings;
             bool isOn = !ranch.BlacklistedTreats.Contains(treat);
+            bool on = _settings.TreatsOff.Contains(treat.Id) ? false
+                : _settings.ManageTreats ? GameBank.Quantity(treat) >= (long)perFeeding * _settings.TreatFeedings
+                : isOn;   // Use treats off: left as it is
             if (on != isOn) { ranch.ToggleTreat(treat); changed.Add(treat); }
         }
         if (changed.Count > 0) ShowTreats(ranch, changed);
@@ -339,24 +342,15 @@ public partial class MeowRanch
         catch (Exception ex) { _ctx.Log($"Treats list redraw failed: {ex.Message}"); }
     }
 
-    // ---------- the window's Animals section ----------
-    void BuildAnimalsSection(VBoxContainer content)
+    // ---------- the window's Animals section (left, under Care) ----------
+    void BuildAnimalsSection(VBoxContainer left)
     {
-        var title = new HBoxContainer();
-        title.AddThemeConstantOverride("separation", Ui.IconGap);
-        title.AddChild(Ui.Icon(_icon, 32));
-        title.AddChild(new Label { Text = "Animals", VerticalAlignment = VerticalAlignment.Center });
-        Label how = Ui.Dim(PriorityIcons.HowTo);
-        how.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        how.HorizontalAlignment = HorizontalAlignment.Right;
-        how.VerticalAlignment = VerticalAlignment.Center;
-        title.AddChild(how);
-        content.AddChild(Ui.Indent(title, 8));
+        VBoxContainer animals = Ui.Section(left, _icon, "Animals");
 
         // Auto buy, and the gold it leaves
         var buyRow = new HBoxContainer();
-        buyRow.AddThemeConstantOverride("separation", 16);
-        content.AddChild(Ui.Indent(buyRow, 8));
+        buyRow.AddThemeConstantOverride("separation", 10);
+        animals.AddChild(buyRow);
         buyRow.AddChild(_checks.Add("Auto buy", () => _settings.AutoBuy, v =>
         {
             if (!v) ClearAutoBuy();
@@ -368,32 +362,69 @@ public partial class MeowRanch
         floor.AddChild(new Label { Text = "don't go below", VerticalAlignment = VerticalAlignment.Center });
         _minGold = Ui.Number(0, 1_000_000_000_000, _settings.MinGold);
         _minGold.Suffix = "GP";
-        _minGold.CustomMinimumSize = new Vector2(150, 0);
+        _minGold.CustomMinimumSize = new Vector2(130, 0);
         _minGold.ValueChanged += v => { _settings.MinGold = Math.Max(0, (long)v); SaveSettings(); };
         floor.AddChild(_minGold);
         buyRow.AddChild(floor);
-        content.AddChild(Ui.Hint("When an animal dies, fills the whole enclosure. This can cost a lot.", 520));
+        animals.AddChild(Ui.Hint("Fills the whole enclosure when one dies.", 400));
+    }
 
-        // Treats, and how many feedings the bank must hold
+    // The enclosure cards, across the window under Animals and Treats.
+    void BuildEnclosures(VBoxContainer content)
+    {
+        _animalsBox = new VBoxContainer();
+        content.AddChild(Ui.Indent(_animalsBox, 8));
+        content.AddChild(Ui.Hint(PriorityIcons.HowTo, 640));   // under the cards, at the bottom
+    }
+
+    // ---------- the window's Treats section (right, under the toolbelt) ----------
+    void BuildTreatsSection(VBoxContainer right)
+    {
+        VBoxContainer treats = Ui.Section(right, null, "Treats", out TextureRect pic);
+        _treatsIcon = pic;
+
+        // Use treats, and how many feedings the bank must hold
         var treatRow = new HBoxContainer();
         treatRow.AddThemeConstantOverride("separation", 16);
-        content.AddChild(Ui.Indent(treatRow, 8));
+        treats.AddChild(treatRow);
         treatRow.AddChild(_checks.Add("Use treats", () => _settings.ManageTreats, v => { _settings.ManageTreats = v; SaveSettings(); }));
         var feedings = new HBoxContainer { SizeFlagsVertical = Control.SizeFlags.ShrinkCenter };
         feedings.AddThemeConstantOverride("separation", Ui.IconGap);
         feedings.AddChild(new Label { Text = "while the bank has", VerticalAlignment = VerticalAlignment.Center });
-        _treatFeedings = Ui.Number(1, 1_000_000, _settings.TreatFeedings);
+        _treatFeedings = Ui.Number(0, 1_000_000, _settings.TreatFeedings);   // 0: every treat not switched off
         _treatFeedings.CustomMinimumSize = new Vector2(110, 0);
-        _treatFeedings.ValueChanged += v => { _settings.TreatFeedings = Math.Max(1, (int)v); SaveSettings(); };
+        _treatFeedings.ValueChanged += v => { _settings.TreatFeedings = Math.Max(0, (int)v); SaveSettings(); };
         feedings.AddChild(_treatFeedings);
         feedings.AddChild(new Label { Text = "feedings", VerticalAlignment = VerticalAlignment.Center });
         treatRow.AddChild(feedings);
 
-        _animalsBox = new VBoxContainer();
-        content.AddChild(Ui.Indent(_animalsBox, 8));
+        _treatsBox = new VBoxContainer();
+        treats.AddChild(_treatsBox);
+        treats.AddChild(Ui.Hint("Only green treats are fed.", 300));
     }
 
+    const int CardWidth = 340;   // an enclosure card: room for Buy, the priority list and Reset on one line
+
     SpinBox? _minGold, _treatFeedings;
+    VBoxContainer? _treatsBox;
+    TextureRect? _treatsIcon;
+    List<string> _treatOrder = new();
+
+    // Every treat any animal can eat (from the game's data), each on or off. Drawn again each time the window opens.
+    void RefreshTreats()
+    {
+        if (_treatsBox == null || !GodotObject.IsInstanceValid(_treatsBox) || _game == null) return;
+        foreach (Node child in _treatsBox.GetChildren()) { _treatsBox.RemoveChild(child); child.QueueFree(); }
+        var treats = _game.Data.GetDataRegistryOutput<RanchingAnimal>().GetAllObjects()
+            .SelectMany(a => a.Treats).Select(t => t.Item).Where(i => i != null).Distinct().ToList();
+        if (treats.Count == 0) { _treatsBox.AddChild(Ui.Dim("No treats.")); return; }
+        if (_treatsIcon != null && GodotObject.IsInstanceValid(_treatsIcon)) _treatsIcon.Texture = treats[0].Icon;
+        var byId = treats.ToDictionary(i => i.Id);
+        _treatOrder = treats.Select(i => i.Id).ToList();
+        _treatsBox.AddChild(new PriorityIcons(_treatOrder, _settings.TreatsOff, id =>
+            byId.TryGetValue(id, out Item? item) ? new PriorityIcons.Entry(id, item.Icon, ItemText.Tooltip(item)) : null,
+            SaveSettings, treats.Count, 38, reorder: false, gap: 2).Root);   // all on one row, however many treats the game has
+    }
 
     // One panel per land with an enclosure, drawn again each time the window opens and after a Reset.
     void RefreshAnimals()
@@ -402,10 +433,11 @@ public partial class MeowRanch
         foreach (Node child in _animalsBox.GetChildren()) { _animalsBox.RemoveChild(child); child.QueueFree(); }
         if (_minGold != null && GodotObject.IsInstanceValid(_minGold)) _minGold.SetValueNoSignal(_settings.MinGold);
         if (_treatFeedings != null && GodotObject.IsInstanceValid(_treatFeedings)) _treatFeedings.SetValueNoSignal(_settings.TreatFeedings);
+        RefreshTreats();
         if (_ranching?.Passive is not { } ranch) return;
         var lands = Lands(ranch);
         if (lands.Count == 0) { _animalsBox.AddChild(Ui.Dim("No enclosures built yet.")); return; }
-        var grid = new GridContainer { Columns = 3 };
+        var grid = new GridContainer { Columns = 3 };   // three big cards a row (up to 15 enclosures)
         grid.AddThemeConstantOverride("h_separation", 8);
         grid.AddThemeConstantOverride("v_separation", 8);
         // drag an enclosure by its title to move it (the order purchases go in when gold is short)
@@ -414,18 +446,33 @@ public partial class MeowRanch
         _animalsBox.AddChild(grid);
     }
 
+    // An enclosure's picture: its first tier's, the one the game's Choose this Enclosure screen shows (the later Elk,
+    // Wolf, Dragon and Golem tiers only have the skill's picture).
+    Texture2D? EnclosureIcon(RanchingEnclosure enclosure)
+    {
+        var all = _game?.Data.GetDataRegistryOutput<RanchingEnclosure>().GetAllObjects().ToList() ?? new();
+        for (int i = 0; i < all.Count; i++)   // back down the upgrades (bounded, in case of a loop)
+        {
+            RanchingEnclosure? lower = all.FirstOrDefault(e => e.UpgradesTo == enclosure);
+            if (lower == null) break;
+            enclosure = lower;
+        }
+        return enclosure.Icon;
+    }
+
     Control LandPanel(ActiveRanchingLand land, DragReorder drag)
     {
         LandSettings s = Land(land);
         RanchingEnclosure enclosure = land.ActiveEnclosure!.CurrentEnclosure;
-        var panel = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        var panel = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(CardWidth, 0) };
         var box = new VBoxContainer();
         box.AddThemeConstantOverride("separation", 6);
         panel.AddChild(Ui.Indent(box, 8, 6, 8, 8));
 
         var title = new HBoxContainer();
         title.AddThemeConstantOverride("separation", Ui.IconGap);
-        title.AddChild(Ui.Icon(enclosure.Icon, 32));
+        Control icon = Ui.Icon(EnclosureIcon(enclosure), 32);
+        title.AddChild(icon);
         var names = new VBoxContainer { SizeFlagsVertical = Control.SizeFlags.ShrinkCenter };
         names.AddThemeConstantOverride("separation", 0);
         names.AddChild(new Label { Text = enclosure.DisplayName.Text });
@@ -436,32 +483,37 @@ public partial class MeowRanch
         box.AddChild(title);
         drag.Add(Ids.Local(land.Land.Id), panel, title);
 
-        bool choice = enclosure.Animals.Count > 1;   // only one kind of animal: nothing to sort
-        box.AddChild(PriorityRow.Make("Buy", s.Buy, v =>
-            {
-                s.Buy = v;
-                if (v && s.Disabled.Count >= enclosure.Animals.Count) s.Disabled.Clear();   // on with every animal off: all on
-                if (!v && _settings.AutoBuy && land.ActiveEnclosure != null) SetAutoBuy(land.ActiveEnclosure, null);   // the checkboxes Meow Ranch set: off again
-            },
-            choice ? Sorts.Select(x => x.label).ToList() : new List<string>(),
-            Array.FindIndex(Sorts, x => x.id == s.Priority), i => s.Priority = Sorts[i].id,
-            choice ? () => { s.Priority = SortCustom; s.Order.Clear(); s.Disabled.Clear(); Land(land); } : null,
-            SaveSettings, RefreshAnimals, SortsTooltip));
+        // the animal icons are the Buy switch: any green, this enclosure is bought for; all grey, it isn't
+        bool AllOff() => enclosure.Animals.All(a => s.Disabled.Contains(a.Id));
+        if (!s.Buy && !AllOff()) s.Disabled = enclosure.Animals.Select(a => a.Id).ToList();   // Buy was off: show it as all grey
+        void DimIcon() => icon.Modulate = new Color(1, 1, 1, AllOff() ? 0.45f : 1);   // nothing bought here: greyed
+        DimIcon();
         var byId = enclosure.Animals.ToDictionary(a => a.Id);
-        box.AddChild(new PriorityIcons(s.Order, s.Disabled, id =>
+        var iconRow = new HFlowContainer();   // the icons, then the priority beside them (under them if there's no room)
+        iconRow.AddThemeConstantOverride("h_separation", 12);
+        iconRow.AddThemeConstantOverride("v_separation", 6);
+        box.AddChild(iconRow);
+        iconRow.AddChild(new PriorityIcons(s.Order, s.Disabled, id =>
             byId.TryGetValue(id, out RanchingAnimal? a) ? new PriorityIcons.Entry(id, a.Icon, AnimalTooltip(land.ActiveEnclosure!, a), Dim: !Unlocked(land.ActiveEnclosure!, a)) : null,
             () =>
             {
-                // every animal off: Buy off too
-                bool allOff = enclosure.Animals.All(a => s.Disabled.Contains(a.Id));
-                if (allOff && s.Buy)
+                bool buy = !AllOff();
+                if (buy != s.Buy)
                 {
-                    s.Buy = false;
-                    if (_settings.AutoBuy && land.ActiveEnclosure != null) SetAutoBuy(land.ActiveEnclosure, null);
-                    Callable.From(RefreshAnimals).CallDeferred();   // the Buy checkbox shows it
+                    s.Buy = buy;
+                    if (!buy && _settings.AutoBuy && land.ActiveEnclosure != null) SetAutoBuy(land.ActiveEnclosure, null);   // the checkboxes Meow Ranch set: off again
                 }
+                DimIcon();
                 SaveSettings();
             }, 6, 38).Root);
+        if (enclosure.Animals.Count > 1)   // only with more than one kind of animal: otherwise nothing to sort
+        {
+            var priority = new OptionButton { TooltipText = SortsTooltip, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter };
+            foreach (var (_, label) in Sorts) priority.AddItem(label);
+            priority.Selected = Math.Max(0, Array.FindIndex(Sorts, x => x.id == s.Priority));
+            priority.ItemSelected += i => { s.Priority = Sorts[(int)i].id; SaveSettings(); };
+            iconRow.AddChild(priority);
+        }
         return panel;
     }
 }

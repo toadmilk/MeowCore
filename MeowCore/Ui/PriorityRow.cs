@@ -39,7 +39,7 @@ public static class PriorityRow
             dropdown.ItemSelected += i => { pick((int)i); saved(); };
             row.AddChild(dropdown);
         }
-        if (reset != null) row.AddChild(Ui.Btn("Reset", () => { reset(); saved(); redraw(); }));
+        if (reset != null) row.AddChild(Ui.ResetBtn(() => { reset(); saved(); redraw(); }));
         return row;
     }
 }

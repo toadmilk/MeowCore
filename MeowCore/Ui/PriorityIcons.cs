@@ -24,7 +24,8 @@ public sealed class PriorityIcons
     readonly Func<string, Entry?> _entry;
     readonly Action _changed;
     readonly int _tile;
-    readonly GridContainer _grid;
+    readonly bool _reorder;
+    readonly Container _grid;
     readonly List<(string id, Button tile)> _tiles = new();
 
     // the press being handled
@@ -33,16 +34,20 @@ public sealed class PriorityIcons
     bool _dragging;
     TextureRect? _ghost;
 
-    public PriorityIcons(List<string> order, List<string> disabled, Func<string, Entry?> entry, Action changed, int columns = 10, int tileSize = 48)
+    public PriorityIcons(List<string> order, List<string> disabled, Func<string, Entry?> entry, Action changed, int columns = 10, int tileSize = 48, bool reorder = true, int gap = 4)
     {
+        _reorder = reorder;   // false: click only (the order doesn't matter)
         _order = order;
         _disabled = disabled;
         _entry = entry;
         _changed = changed;
         _tile = tileSize;
-        _grid = new GridContainer { Columns = columns, SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin };
-        _grid.AddThemeConstantOverride("h_separation", 4);
-        _grid.AddThemeConstantOverride("v_separation", 4);
+        // columns 0: as many a row as fit in the width it is given, then the next row
+        _grid = columns > 0
+            ? new GridContainer { Columns = columns, SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin }
+            : new HFlowContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        _grid.AddThemeConstantOverride("h_separation", gap);
+        _grid.AddThemeConstantOverride("v_separation", gap);
         Build();
     }
 
@@ -112,7 +117,7 @@ public sealed class PriorityIcons
 
             case InputEventMouseMotion mm when _pressed == index:
                 tile.AcceptEvent();
-                if (!_dragging && mm.GlobalPosition.DistanceTo(_pressAt) >= DragStart) StartDrag(tile);
+                if (!_dragging && _reorder && mm.GlobalPosition.DistanceTo(_pressAt) >= DragStart) StartDrag(tile);
                 if (_dragging && _ghost != null) _ghost.GlobalPosition = mm.GlobalPosition - _ghost.Size / 2;
                 break;
         }

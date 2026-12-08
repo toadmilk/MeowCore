@@ -32,6 +32,10 @@ Melvor Idle 2 with a mod loader:
 [Melvor Mod Loader](https://github.com/falorfrozen-cmd/MelvorModLoader).
 Both work; Astrolabe is slightly more feature-rich.
 
+## Enjoying the mods?
+
+⭐ If they save you some clicks, please [star the repo](https://github.com/toadmilk/MeowCore).
+
 ## Credits
 
 Inspired by **SEMI** (Scripting Engine for Melvor Idle). Huge thanks to **Psycast** and **TehAlpacalypse** for creating SEMI Core and all of its submods, which these mods are modelled on. I also worked on SEMI's Auto Farming & SEMI's Auto Runecrafting, specifically on the Into the Abyss expansion updates.

@@ -38,7 +38,7 @@ public sealed class ToolbeltLists
 
     /// <summary>A priority: the custom order (<paramref name="Stat"/> null), or one of the items' bonuses in the
     /// game's data (the stat's name), highest first; ties keep the custom order.</summary>
-    public sealed record Sort(string Id, string Label, string? Stat);
+    public sealed record Sort(string Id, string Label, string? Stat, bool Lower = false);   // Lower: the smallest value first (an interval)
 
     /// <summary>One list: its name, the toolbelt slot category it fills ("Potion" or "UtilityItem"), its priorities,
     /// how its default order ranks items (highest first), and which items start off or go last.</summary>
@@ -130,8 +130,9 @@ public sealed class ToolbeltLists
         var byId = items.ToDictionary(i => i.Id);
         var off = new HashSet<string>(disabled);
         List<Item> list = order.Where(id => !off.Contains(id) && byId.ContainsKey(id)).Select(id => byId[id]).ToList();
-        string? stat = sorts.FirstOrDefault(p => p.Id == priority)?.Stat;
-        if (stat != null) list = list.OrderByDescending(i => Bonus(i, stat)).ToList();   // stable: ties keep your order
+        Sort? sort = sorts.FirstOrDefault(p => p.Id == priority);
+        if (sort?.Stat is string stat)   // stable: ties keep your order
+            list = (sort.Lower ? list.OrderBy(i => Bonus(i, stat)) : list.OrderByDescending(i => Bonus(i, stat))).ToList();
         return list;
     }
 
@@ -242,16 +243,22 @@ public sealed class ToolbeltLists
     }
 
     // ---------- the panel ----------
-    /// <summary>A "Toolbelt" panel: each list with its switch, priority, Reset button and icons, then a note.</summary>
+    /// <summary>The toolbelt lists: each with its icon, switch, priority, Reset button and icons, then a note.</summary>
     /// <param name="saved">Runs after every change.</param>
     /// <param name="redraw">Runs after a Reset.</param>
     /// <param name="columns">Icons per row.</param>
     /// <param name="tileSize">Icon size in pixels.</param>
     /// <param name="boxed">In a panel of its own (false: just the rows, for a window that has nothing else boxed).</param>
-    public Control Panel(Action saved, Action redraw, int columns, int tileSize, bool boxed = true)
+    /// <param name="sideBySide">The two lists next to each other, each under its own icon, rather than one above the
+    /// other under one title.</param>
+    /// <param name="utilityIcon">The utility list's icon (null: its first item's).</param>
+    /// <param name="underPotions">Adds a mod's own rows under the potion list (Meow Runecraft's Runegrafter).</param>
+    public Control Panel(Action saved, Action redraw, int columns, int tileSize, bool boxed = true, bool sideBySide = false,
+        Texture2D? utilityIcon = null, Action<VBoxContainer>? underPotions = null)
     {
         ToolbeltSettings s = S;
-        var box = new VBoxContainer();
+        // only as wide as the lists, so the note under them wraps to their width and reads as theirs
+        var box = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin };
         box.AddThemeConstantOverride("separation", 6);
         Control panel = box;
         if (boxed)
@@ -260,16 +267,32 @@ public sealed class ToolbeltLists
             panel.AddChild(Ui.Indent(box, 8, 6, 8, 8));
         }
 
-        var title = new HBoxContainer();
-        title.AddThemeConstantOverride("separation", Ui.IconGap);
-        Texture2D? icon = Potions.FirstOrDefault(i => i.Id == s.PotionOrder.FirstOrDefault())?.Icon ?? Potions.FirstOrDefault()?.Icon;
-        title.AddChild(Ui.Icon(icon, 32));
-        title.AddChild(new Label { Text = "Toolbelt", VerticalAlignment = VerticalAlignment.Center });
-        box.AddChild(title);
+        Texture2D? potionIcon = First(Potions, S.PotionOrder);
+        utilityIcon ??= First(Utilities, S.UtilityOrder);
+        if (!sideBySide)   // one title over both lists: [icon] Potions & [icon] Utility
+        {
+            var title = new HBoxContainer();
+            title.AddThemeConstantOverride("separation", Ui.IconGap);
+            title.AddChild(Ui.Icon(potionIcon, 32));
+            title.AddChild(new Label { Text = $"{_potion.Name} &", VerticalAlignment = VerticalAlignment.Center });
+            title.AddChild(Ui.Icon(utilityIcon, 32));
+            title.AddChild(new Label { Text = _utility.Name, VerticalAlignment = VerticalAlignment.Center });
+            box.AddChild(title);
+        }
 
-        Row(box, _potion, s.PotionsEnabled, v => s.PotionsEnabled = v, s.PotionPriority, v => s.PotionPriority = v,
+        VBoxContainer potions = box, utility = box;
+        if (sideBySide)
+        {
+            var pair = new HBoxContainer();
+            pair.AddThemeConstantOverride("separation", 24);
+            box.AddChild(pair);
+            potions = Column(pair);
+            utility = Column(pair);
+        }
+        Row(potions, sideBySide ? potionIcon : null, _potion, s.PotionsEnabled, v => s.PotionsEnabled = v, s.PotionPriority, v => s.PotionPriority = v,
             s.PotionOrder, s.PotionDisabled, Potions, ResetPotions, saved, redraw, columns, tileSize);
-        Row(box, _utility, s.UtilityEnabled, v => s.UtilityEnabled = v, s.UtilityPriority, v => s.UtilityPriority = v,
+        underPotions?.Invoke(potions);
+        Row(utility, sideBySide ? utilityIcon : null, _utility, s.UtilityEnabled, v => s.UtilityEnabled = v, s.UtilityPriority, v => s.UtilityPriority = v,
             s.UtilityOrder, s.UtilityDisabled, Utilities, ResetUtility, saved, redraw, columns, tileSize);
 
         Label note = Ui.Dim("When no item with the chosen bonus is available, the custom order is used.");
@@ -279,11 +302,27 @@ public sealed class ToolbeltLists
         return panel;
     }
 
-    void Row(VBoxContainer box, ListDef def, bool on, Action<bool> setOn, string priority, Action<string> setPriority,
+    // The icon of a list's first item (in your order).
+    static Texture2D? First(List<Item> items, List<string> order) =>
+        (items.FirstOrDefault(i => i.Id == order.FirstOrDefault()) ?? items.FirstOrDefault())?.Icon;
+
+    static VBoxContainer Column(HBoxContainer pair)
+    {
+        var column = new VBoxContainer();
+        column.AddThemeConstantOverride("separation", 6);
+        pair.AddChild(column);
+        return column;
+    }
+
+    void Row(VBoxContainer box, Texture2D? icon, ListDef def, bool on, Action<bool> setOn, string priority, Action<string> setPriority,
         List<string> order, List<string> disabled, List<Item> items, Action reset, Action saved, Action redraw, int columns, int tileSize)
     {
         if (items.Count == 0) return;
-        box.AddChild(PriorityRow.Make(def.Name, on, setOn,
+        var head = new HBoxContainer();   // the list's icon (side by side), then its switch, priority and Reset
+        head.AddThemeConstantOverride("separation", Ui.IconGap);
+        if (icon != null) head.AddChild(Ui.Icon(icon, 32));
+        box.AddChild(head);
+        head.AddChild(PriorityRow.Make(def.Name, on, setOn,
             def.Sorts.Select(p => p.Label).ToList(), Array.FindIndex(def.Sorts, p => p.Id == priority),
             i => setPriority(def.Sorts[i].Id), reset, saved, redraw,
             "Custom order: the first item you have, in the icons' order.\nOther choices: the item with the most of that bonus.",

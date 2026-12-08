@@ -88,7 +88,7 @@ public partial class MeowRunecraft
         Control start = Ui.Hint("Craft any rune to start.", 640);
         start.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         startRow.AddChild(start);
-        _reset = Ui.Btn("Reset", () =>
+        _reset = Ui.ResetBtn(() =>
         {
             _settings.Ratios.Clear();
             SaveSettings();
@@ -114,18 +114,32 @@ public partial class MeowRunecraft
         body.AddChild(_toolbeltBox);
     }
 
-    // The toolbelt panel, and the Runegrafter switch under it.
+    // The toolbelt panel, with the Runegrafter under the potions.
     void RefreshToolbelt()
     {
         if (_toolbeltBox == null || !GodotObject.IsInstanceValid(_toolbeltBox)) return;
         foreach (Node child in _toolbeltBox.GetChildren()) { _toolbeltBox.RemoveChild(child); child.QueueFree(); }
-        if (Toolbelt.Items.Any()) _toolbeltBox.AddChild(Toolbelt.Panel(SaveSettings, RefreshToolbelt, 8, 38, boxed: false));
-        if (_runegrafter == null) return;
-        var row = new HBoxContainer();
-        row.AddThemeConstantOverride("separation", Ui.IconGap);
-        row.AddChild(Ui.Icon(_runegrafter.Icon, 32));
-        row.AddChild(Ui.Check(ItemText.Name(_runegrafter, 1), _settings.Runegrafter, v => { _settings.Runegrafter = v; SaveSettings(); }));
-        _toolbeltBox.AddChild(Ui.Indent(row, 8));
+        if (Toolbelt.Items.Any()) _toolbeltBox.AddChild(Toolbelt.Panel(SaveSettings, RefreshToolbelt, 6, 38, boxed: false, sideBySide: true,
+            underPotions: RunegrafterRows));
+    }
+
+    // Like a toolbelt list: [icon] [x] Tool (the toolbelt's Tool slot), then its tile (greyed with none in the bank). The tile and the box
+    // both switch it.
+    void RunegrafterRows(VBoxContainer column)
+    {
+        if (_runegrafter is not { } item) return;
+        var head = new HBoxContainer();
+        head.AddThemeConstantOverride("separation", Ui.IconGap);
+        head.AddChild(Ui.Icon(item.Icon, 32));
+        BaseButton check = Ui.Check("Tool", _settings.Runegrafter, v => { _settings.Runegrafter = v; SaveSettings(); RefreshToolbelt(); });
+        check.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
+        head.AddChild(check);
+        column.AddChild(head);
+
+        var off = _settings.Runegrafter ? new List<string>() : new List<string> { item.Id };
+        column.AddChild(new PriorityIcons(new List<string> { item.Id }, off,
+            id => new PriorityIcons.Entry(id, item.Icon, ItemText.Tooltip(item), Dim: GameBank.Quantity(item) == 0),
+            () => { _settings.Runegrafter = off.Count == 0; SaveSettings(); RefreshToolbelt(); }, 6, 38, reorder: false).Root);
     }
 
     // Everything in the window from the settings and the bank again (after opening, a sync, a loadout change).

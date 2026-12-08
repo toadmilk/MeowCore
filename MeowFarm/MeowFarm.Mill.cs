@@ -30,6 +30,7 @@ public partial class MeowFarm
     {
         public bool KeepFed { get; set; } = false;          // ...deposit crops into the mill's stored goods
         public int BankKeep { get; set; } = 0;              // ...leaving this many of each in the bank
+        public List<string> FedOff { get; set; } = new() { "MelvorBase:Corn", "MelvorBase:Flax" };   // ...but not these crops (item ids; Corn and Flax are only for Fine Grain)
         public bool Enabled { get; set; } = false;          // auto mill: keep it running, plus the options below
         public bool Switch { get; set; } = false;           // switch product by priority
         public string Priority { get; set; } = PriorityCustom;
@@ -128,6 +129,7 @@ public partial class MeowFarm
         if (s.KeepFed && harvested)
             foreach (Item item in mill.Data?.StorageItems ?? (IReadOnlyList<Item>)Array.Empty<Item>())
             {
+                if (s.FedOff.Contains(item.Id)) continue;   // not selected
                 int qty = Math.Min(GameBank.Quantity(item) - s.BankKeep, mill.GrainMillInventory.GetMaxStackQuantityAvailable(item));
                 if (qty > 0) mill.DepositItemToGrainMill(item, qty);
             }
@@ -299,6 +301,12 @@ public partial class MeowFarm
         fed.TooltipText = "Each time a Mill Farm crop is harvested, moves crops from your bank into the mill's stored goods "
             + "(what the Deposit buttons do), as far as there is room.";
         box.AddChild(fed);
+        // which crops: green ones are topped up (a newly selected one right away)
+        var crops = (_mill.Data?.StorageItems ?? (IReadOnlyList<Item>)Array.Empty<Item>()).ToList();
+        var cropById = crops.ToDictionary(i => i.Id);
+        box.AddChild(Ui.Indent(new PriorityIcons(crops.Select(i => i.Id).ToList(), s.FedOff, id =>
+            cropById.TryGetValue(id, out Item? item) ? new PriorityIcons.Entry(id, item.Icon, ItemText.Tooltip(item)) : null,
+            () => { SaveSettings(); _millHarvested = true; }, 6, 44, reorder: false).Root, 28));
         var keepRow = new HBoxContainer();
         keepRow.AddThemeConstantOverride("separation", Ui.IconGap);
         keepRow.AddChild(new Label { Text = "leave in the bank:", VerticalAlignment = VerticalAlignment.Center });

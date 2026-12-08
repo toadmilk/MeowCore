@@ -130,6 +130,7 @@ public sealed class PageButton<T> where T : Control
         select.AddChild(b);
         if (_status != null && GodotObject.IsInstanceValid(_status)) _status.QueueFree();
         _status = null;
+        _statusBox = null;
         if (Status != null)
         {
             _status = new PanelContainer { TopLevel = true, MouseFilter = Control.MouseFilterEnum.Ignore };
@@ -248,6 +249,8 @@ public sealed class PageButton<T> where T : Control
     }
 
     // The status box beside the button, centred on it.
+    StyleBox? _statusBox;
+
     void PlaceStatus(Button b)
     {
         if (_status == null || !GodotObject.IsInstanceValid(_status)) return;
@@ -256,12 +259,18 @@ public sealed class PageButton<T> where T : Control
         if (status is not { } st || _statusText == null) return;
         _statusText.Text = st.text;
         _statusText.AddThemeColorOverride("font_color", st.color);
-        _status.AddThemeStyleboxOverride("panel", b.GetThemeStylebox("normal"));   // the same box as the button
-        // as tall as the button, a little wider than its words (at least 48, so On and Off match)
-        Vector2 min = _status.GetCombinedMinimumSize();
-        var size = new Vector2(Math.Max(min.X, Math.Max(48, _statusText.GetCombinedMinimumSize().X + 20)), Math.Max(min.Y, b.Size.Y));
+        if (_statusBox == null && b.GetThemeStylebox("normal").Duplicate() is StyleBox box)
+        {
+            // the same box as the button, without its inner margins (they made the box taller than the button)
+            box.ContentMarginLeft = box.ContentMarginRight = box.ContentMarginTop = box.ContentMarginBottom = 0;
+            _statusBox = box;
+            _status.AddThemeStyleboxOverride("panel", box);
+        }
+        // exactly as tall as the button, a little wider than its words (at least 48, so On and Off match)
+        var size = new Vector2(Math.Max(48, _statusText.GetCombinedMinimumSize().X + 20), b.Size.Y);
+        _status.CustomMinimumSize = size;
         _status.Size = size;
         float x = Right ? b.GlobalPosition.X + b.Size.X + Gap : b.GlobalPosition.X - Gap - size.X;
-        _status.GlobalPosition = new Vector2(x, b.GlobalPosition.Y + (b.Size.Y - size.Y) / 2f);
+        _status.GlobalPosition = new Vector2(x, b.GlobalPosition.Y);   // top and bottom level with the button
     }
 }

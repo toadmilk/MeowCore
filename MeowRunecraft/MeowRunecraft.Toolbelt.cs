@@ -25,6 +25,7 @@ public partial class MeowRunecraft
             new(ToolbeltLists.Custom, "Custom order", null),
             new("doubling", "Doubling", "DoublingChance"),
             new("xp", "XP", "PercentXPGained"),
+            new("interval", "Interval", "PercentInterval", Lower: true),   // most negative = fastest crafts
         },
         i => ToolbeltLists.Bonus(i, "DoublingChance"));
 

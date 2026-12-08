@@ -4,6 +4,7 @@ using System.Linq;
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Core;                     // ValueChangedEventArgs
 using GamesByMalcs.Melvor2.Core.CostTracking;        // CostTracker
+using GamesByMalcs.Melvor2.Data.Items;               // Item
 using GamesByMalcs.Melvor2.Entities.Ranching;        // RanchingEntity, RanchingPassiveComponent
 using Godot;
 using MelvorModLoader;
@@ -38,7 +39,8 @@ public partial class MeowRanch : IMod
         public List<string> LandOrder { get; set; } = new();  // the enclosures' order in the window (and for buying)
         public long MinGold { get; set; } = 100_000;          // buying animals never takes gold below this
         public bool ManageTreats { get; set; } = true;        // treats on only with enough feedings in the bank
-        public int TreatFeedings { get; set; } = 10;          // the feedings of a treat the bank must hold
+        public int TreatFeedings { get; set; } = 10;          // the feedings of a treat the bank must hold (0: none needed)
+        public List<string> TreatsOff { get; set; } = new() { "MelvorBase:Corn", "MelvorBase:SporlyleHerb", "MelvorBase:LarxHerb", "MelvorBase:BlackOpal" };   // treat item ids never fed (kept off in the game's Treats list)
         public int AnimalDefaults { get; set; } = 0;          // 1: treats on, lands read again from the game's checkboxes; 2: 10 feedings
     }
 
@@ -90,7 +92,7 @@ public partial class MeowRanch : IMod
     IWin? _win;
     SpinBox? _below;
     VBoxContainer? _toolbeltBox;
-    VBoxContainer? _content;   // everything under the top row, dimmed while Auto ranch is off
+    readonly List<Control> _dimmed = new();   // everything under the top row, dimmed while Auto ranch is off
     readonly CheckBoxes _checks = new();
 
     public void OnLoad(ModContext ctx)
@@ -116,7 +118,7 @@ public partial class MeowRanch : IMod
         _game = game;
         _settings = _store.Load(game);
         _settings.RepairBelow = Math.Clamp(_settings.RepairBelow, 1, 100);
-        _settings.TreatFeedings = Math.Max(1, _settings.TreatFeedings);
+        _settings.TreatFeedings = Math.Max(0, _settings.TreatFeedings);
         if (_settings.AnimalDefaults < 1)
         {
             _settings.ManageTreats = true;
@@ -133,7 +135,11 @@ public partial class MeowRanch : IMod
         _icon = Ui.LoadTexture(_ranching?.IconPath);
         bool fresh = _settings.Toolbelt.Defaults < 1;
         _toolbelt.Opened();
-        if (fresh) _settings.Toolbelt.PotionsEnabled = false;   // both lists start off (Auto ranch starts on)
+        if (fresh)   // both lists start off (Auto ranch starts on), sorted by Doubling
+        {
+            _settings.Toolbelt.PotionsEnabled = false;
+            _settings.Toolbelt.PotionPriority = _settings.Toolbelt.UtilityPriority = "doubling";
+        }
         Watch();
         _page?.Search();   // the ranching page may already be there
     }
@@ -282,14 +288,19 @@ public partial class MeowRanch : IMod
     {
         if (_toolbeltBox == null || !GodotObject.IsInstanceValid(_toolbeltBox)) return;
         foreach (Node child in _toolbeltBox.GetChildren()) { _toolbeltBox.RemoveChild(child); child.QueueFree(); }
-        if (_toolbelt.Items.Any()) _toolbeltBox.AddChild(_toolbelt.Panel(SaveSettings, RefreshToolbelt, 7, 38, boxed: false));
+        if (_toolbelt.Items.Any()) _toolbeltBox.AddChild(_toolbelt.Panel(SaveSettings, RefreshToolbelt, 7, 38, boxed: false, sideBySide: true, utilityIcon: BeltIcon()));
     }
+
+    // The Ranchers Belt's picture, for the toolbelt list.
+    Texture2D? _beltIcon;
+    Texture2D? BeltIcon() => _beltIcon ??= _game?.Data.GetDataRegistryOutput<Item>().GetAllObjects()
+        .FirstOrDefault(i => Ids.Local(i.Id) == "RanchersBelt")?.Icon;
 
     // Auto ranch off: the settings under it are dimmed (they still save, but nothing is done).
     void UpdateDim()
     {
-        if (_content != null && GodotObject.IsInstanceValid(_content))
-            _content.Modulate = new Color(1, 1, 1, _settings.Enabled ? 1f : 0.6f);
+        foreach (Control c in _dimmed)
+            if (GodotObject.IsInstanceValid(c)) c.Modulate = new Color(1, 1, 1, _settings.Enabled ? 1f : 0.6f);
     }
 
     void BuildWindow()
@@ -301,9 +312,13 @@ public partial class MeowRanch : IMod
         body.AddThemeConstantOverride("separation", 10);
         _checks.Clear();
 
+        // card 1: the switches, Care and the toolbelt; card 2: Animals and Treats; then the enclosure cards
+        _dimmed.Clear();
+        _lefts.Clear();
+        VBoxContainer first = Ui.Card(body);
         var top = new HBoxContainer();
         top.AddThemeConstantOverride("separation", 16);
-        body.AddChild(Ui.Indent(top, 8));
+        first.AddChild(top);
         top.AddChild(_checks.Add("Auto ranch", () => _settings.Enabled, v =>
         {
             if (!v && _settings.AutoBuy) ClearAutoBuy();   // the game's Auto buy checkboxes Meow Ranch set: off again
@@ -311,38 +326,72 @@ public partial class MeowRanch : IMod
             SaveSettings();
             UpdateDim();
         }));
-        top.AddChild(_checks.Add("Show notifications", () => _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); }));
         top.AddChild(_checks.Add("Toggles on ranching page", () => _settings.ShowPageToggles, v => { _settings.ShowPageToggles = v; SaveSettings(); }));
+        top.AddChild(_checks.Add("Show notifications", () => _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); }));
 
+        var careRow = new VBoxContainer();
+        first.AddChild(careRow);
+        _dimmed.Add(careRow);
         var content = new VBoxContainer();
         content.AddThemeConstantOverride("separation", 10);
         body.AddChild(content);
-        _content = content;
+        _dimmed.Add(content);
 
-        // Pet All
-        content.AddChild(Ui.Indent(_checks.Add("Pet animals", () => _settings.AutoPet, v => { _settings.AutoPet = v; SaveSettings(); }), 8));
-
-        // Repair All, with the maintenance it waits for
+        // Care beside the Toolbelt, Animals beside Treats (left parts the same width, so they line up)
+        var (care, tools) = Pair(careRow);
+        care = Ui.Section(care, Ui.LoadTexture("res://Assets/Skills/AnimalHusbandry/Heart.png") ?? _icon, "Care");   // the ranching page's pet heart
+        care.AddChild(_checks.Add("Pet animals", () => _settings.AutoPet, v => { _settings.AutoPet = v; SaveSettings(); }));
         var repairRow = new HBoxContainer();
-        repairRow.AddThemeConstantOverride("separation", 16);
-        content.AddChild(Ui.Indent(repairRow, 8));
+        repairRow.AddThemeConstantOverride("separation", 10);
+        care.AddChild(repairRow);
         repairRow.AddChild(_checks.Add("Repair enclosures", () => _settings.AutoRepair, v => { _settings.AutoRepair = v; SaveSettings(); }));
         var belowRow = new HBoxContainer { SizeFlagsVertical = Control.SizeFlags.ShrinkCenter };
         belowRow.AddThemeConstantOverride("separation", Ui.IconGap);
         belowRow.AddChild(new Label { Text = "when below", VerticalAlignment = VerticalAlignment.Center });
         _below = Ui.Number(1, 100, _settings.RepairBelow);
         _below.Suffix = "%";
-        _below.CustomMinimumSize = new Vector2(96, 0);
+        _below.CustomMinimumSize = new Vector2(80, 0);
         _below.ValueChanged += v => { _settings.RepairBelow = Math.Clamp((int)v, 1, 100); SaveSettings(); };
         belowRow.AddChild(_below);
         repairRow.AddChild(belowRow);
-
-        content.AddChild(Ui.Hint("Lower % = fewer, cheaper repairs. 75% recommended.", 520));
+        care.AddChild(Ui.Hint("75% recommended.", 300));
 
         _toolbeltBox = new VBoxContainer();
-        content.AddChild(Ui.Indent(_toolbeltBox, 8));
+        tools.AddChild(_toolbeltBox);
 
-        BuildAnimalsSection(content);
+        VBoxContainer second = Ui.Card(content);
+        var (animals, treats) = Pair(second);
+        BuildAnimalsSection(animals);
+        BuildTreatsSection(treats);
+        BuildEnclosures(content);
+        Callable.From(AlignLefts).CallDeferred();   // after the window has its theme, so the widths are real
+    }
+
+    
+    // The left parts of the two rows: once laid out, both as wide as the wider one's content (so the right parts line
+    // up with no gap to spare).
+    readonly List<Control> _lefts = new();
+
+    void AlignLefts()
+    {
+        _lefts.RemoveAll(l => !GodotObject.IsInstanceValid(l));
+        foreach (Control l in _lefts) l.CustomMinimumSize = Vector2.Zero;
+        float width = _lefts.Count == 0 ? 0 : _lefts.Max(l => l.GetCombinedMinimumSize().X);
+        foreach (Control l in _lefts) l.CustomMinimumSize = new Vector2(width, 0);
+    }
+
+    // A row of two parts: the left one as wide as its content (see AlignLefts), the right one taking the rest.
+    (VBoxContainer left, VBoxContainer right) Pair(VBoxContainer content)
+    {
+        var row = new HBoxContainer();
+        row.AddThemeConstantOverride("separation", 12);
+        content.AddChild(row);
+        var left = new VBoxContainer();
+        _lefts.Add(left);
+        var right = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        row.AddChild(left);
+        row.AddChild(right);
+        return (left, right);
     }
 
 }

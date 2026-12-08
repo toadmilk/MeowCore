@@ -42,8 +42,14 @@ public partial class MeowFarm
     // On load: the lists brought up to date, plus the changes made to farming's defaults since they were first saved.
     void ToolbeltOpened()
     {
+        bool fresh = _settings.Toolbelt.Defaults < 1;
         Toolbelt.Opened();
         ToolbeltSettings t = _settings.Toolbelt;
+        if (fresh)   // a new save: both lists on, sorted by Seeds saved
+        {
+            t.UtilityEnabled = true;
+            t.PotionPriority = t.UtilityPriority = "saved";
+        }
         if (t.Defaults < 2) t.UtilityDisabled.RemoveAll(id => Ids.Local(id) == "FirefliesinaJarFarming");   // now on by default
         if (t.Defaults < 3)
         {

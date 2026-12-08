@@ -89,7 +89,7 @@ public class MeowcoreMod : IMod
         if (_game == null) return;
         Vector2? from = recenter ? null : MeowcoreApi.OpenAnchor();
         MeowcoreApi.CloseAll();                    // a feature window that is open closes (and saves)
-        if (_menu is not { Valid: true }) { _menu = Ui.MakeWindow("Meow Core", 550, subtitle: "Inspired by Semi"); _menu.SetIcon(CatIcon()); }
+        if (_menu is not { Valid: true }) { _menu = Ui.MakeWindow("Meow Core", 550, subtitle: "Made by toadmilk. Inspired by SEMI."); _menu.SetIcon(CatIcon()); }
         BuildMenu(_menu);
         if (recenter) _menu.Recenter();
         WinBase.NextAnchor = from;

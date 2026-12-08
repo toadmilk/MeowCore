@@ -279,7 +279,7 @@ sealed class PageControls
 
         // Auto pet: left of Pet All, centred on it
         Button pet = _pet!;
-        bool petShown = s.ShowPageToggles && _petButton!.IsVisibleInTree();
+        bool petShown = s.Enabled && s.ShowPageToggles && _petButton!.IsVisibleInTree();   // Auto ranch off: not there
         if (pet.Visible != petShown) pet.Visible = petShown;
         if (petShown)
         {
@@ -290,7 +290,7 @@ sealed class PageControls
 
         // Auto repair + "N%": right after the "Maintenance" title (so it doesn't move when the timer's text changes)
         HBoxContainer row = _repairRow!;
-        bool repairShown = s.ShowPageToggles && _timer!.IsVisibleInTree();
+        bool repairShown = s.Enabled && s.ShowPageToggles && _timer!.IsVisibleInTree();
         if (row.Visible != repairShown) row.Visible = repairShown;
         if (repairShown)
         {

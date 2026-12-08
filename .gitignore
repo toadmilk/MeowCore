@@ -19,3 +19,6 @@ _old_obj/
 *_tmp/
 .vscode/
 AstrolabeLoader.log
+
+# release zips (package-release.ps1)
+release/
