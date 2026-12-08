@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using GamesByMalcs.Melvor2.Entities.Ranching;   // RanchingActionView
@@ -36,7 +37,7 @@ sealed class PageControls
     Button? _repair;
     LineEdit? _below;
     Label? _hint;
-    int _frame, _misses;
+    bool _searched;   // the one scene search per character (after that, NodeAdded tells us)
     RanchingActionView? _added;   // a ranching page the game just added (the page was opened)
     bool _logged;
 
@@ -72,12 +73,14 @@ sealed class PageControls
         if (_pet != null && GodotObject.IsInstanceValid(_pet)) _pet.QueueFree();
         if (_repairRow != null && GodotObject.IsInstanceValid(_repairRow)) _repairRow.QueueFree();
         _pet = null; _repairRow = null; _repair = null; _below = null; _hint = null;
-        _view = null; _petButton = null; _timer = null;
+        _view = null; _petButton = null; _timer = null; _titleLabel = null;
+        _widths.Clear();
+        _searched = false;
     }
 
     bool Valid(Node? n) => n != null && GodotObject.IsInstanceValid(n) && n.IsInsideTree();
 
-    // Find the ranching page (searched for at most every second, less often after misses) and add the switches.
+    // Find the ranching page (handed over by NodeAdded, or one search per character) and add the switches.
     bool Find()
     {
         if (Valid(_view) && Valid(_pet) && Valid(_repairRow)) return true;
@@ -89,11 +92,12 @@ sealed class PageControls
         }
         else
         {
-            if (++_frame % (60 * Math.Min(1 + _misses / 10, 5)) != 0) return false;
+            // once per character, in case the page was already there; after that NodeAdded catches every new one
+            if (_searched) return false;
+            _searched = true;
             _view = GameAccess.FindNode<RanchingActionView>(Ui.Tree.Root);
         }
-        if (_view == null) { _misses++; return false; }
-        _misses = 0;
+        if (_view == null) return false;
         _petButton = typeof(RanchingActionView).GetProperty("PetAllButton", Hidden)?.GetValue(_view) as Control;
         _timer = typeof(RanchingActionView).GetProperty("NextMaintenanceInLabel", Hidden)?.GetValue(_view) as Control;
         if (_petButton == null || _timer == null)
@@ -158,8 +162,9 @@ sealed class PageControls
     {
         RanchingActionView? view = _view;
         Control? pet = _petButton, timer = _timer;
+        bool searched = _searched;
         Remove();
-        if (keepView) { _view = view; _petButton = pet; _timer = timer; }
+        if (keepView) { _view = view; _petButton = pet; _timer = timer; _searched = searched; }
     }
 
     // A small green-when-on toggle with a picture (or a letter if the game's picture is missing).
@@ -194,24 +199,35 @@ sealed class PageControls
         return b;
     }
 
-    // The "Maintenance" title: the first label before the timer in the same row.
+    // The "Maintenance" title: the first label before the timer in the same row (found once, then kept).
+    Label? _titleLabel;
     Label? TitleLabel()
     {
+        if (_titleLabel != null && GodotObject.IsInstanceValid(_titleLabel) && _titleLabel.Visible && _titleLabel.GetParent() == _timer?.GetParent())
+            return _titleLabel;
+        _titleLabel = null;
         if (_timer?.GetParent() is not Node rowNode) return null;
         foreach (Node n in rowNode.GetChildren())
         {
             if (n == _timer) break;
-            if (n is Label l && l.Visible) return l;
+            if (n is Label l && l.Visible) return _titleLabel = l;
         }
         return null;
     }
 
     // How wide a label's text is drawn (its minimum size can be 0 when the label clips its text).
-    static float TextWidth(Label l)
+    // Measured again only when the label or its text changes (the timer's text changes once a second).
+    readonly Dictionary<Label, (string text, float width)> _widths = new();
+    float TextWidth(Label l)
     {
+        string text = l.Text;
+        if (_widths.TryGetValue(l, out var known) && known.text == text) return known.width;
         Font? font = l.LabelSettings?.Font ?? l.GetThemeFont("font");
         int fontSize = l.LabelSettings?.FontSize ?? l.GetThemeFontSize("font_size");
-        return font?.GetStringSize(l.Text, HorizontalAlignment.Left, -1, fontSize).X ?? l.GetMinimumSize().X;
+        float width = font?.GetStringSize(text, HorizontalAlignment.Left, -1, fontSize).X ?? l.GetMinimumSize().X;
+        if (_widths.Count > 8) _widths.Clear();   // labels from an old page
+        _widths[l] = (text, width);
+        return width;
     }
 
     void Place()

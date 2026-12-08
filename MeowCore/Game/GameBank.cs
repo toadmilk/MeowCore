@@ -87,6 +87,16 @@ public static class GameBank
         return gained;
     }
 
+    // ---- changing the bank ----
+
+    /// <summary>Locks the stack of <paramref name="item"/>, as the lock toggle in the bank's item panel does
+    /// (BankInventoryComponent.SetItemLocked). Does nothing if the item has no stack or is already locked.</summary>
+    public static void Lock(Item item)
+    {
+        if (Entity == null || IsLocked(item) || !Entity.Inventory.Stacks.Any(s => ReferenceEquals(s.Item, item))) return;
+        Entity.Inventory.SetItemLocked(item, true);
+    }
+
     // ---- hooks on the game's bank (attached per character by GameSession) ----
 
     static EventHandler<ItemQuantityChangedEventArgs>? s_onQuantity;

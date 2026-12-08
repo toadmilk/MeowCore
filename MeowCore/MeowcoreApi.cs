@@ -57,7 +57,7 @@ public static class MeowcoreApi
     }
 
     // ---- windows ----
-    /// <summary>Opens the Meowcore menu (closing any open mod window). Use it for a "Back" button.</summary>
+    /// <summary>Opens the Meowcore menu (closing any open mod window).</summary>
     public static void ShowMenu() => s_mod?.ShowMenu();
 
     /// <summary>Closes the Meowcore menu only.</summary>

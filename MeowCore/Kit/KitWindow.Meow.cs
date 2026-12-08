@@ -76,4 +76,42 @@ sealed partial class KitWindow
         _meowIcon.Texture = icon;
         _meowIcon.Visible = icon != null;
     }
+
+    /// <summary>The game's red "X" close button (theme variation "TexturedButtonCancel2x", as on its tutorial
+    /// popups) in place of the kit's "Close" text button, on the window's top-right corner, half outside the edge,
+    /// as the game places it. The kit window has its own theme, so the variation's styles, font and colours are
+    /// copied from the game's theme. Kept as the text button in the title bar if it isn't found.</summary>
+    internal void MeowCloseX()
+    {
+        const string Variation = "TexturedButtonCancel2x";
+        Theme? game = ThemeDB.GetProjectTheme();
+        if (game == null || !game.HasStylebox("normal", Variation)) return;
+        foreach (string style in new[] { "normal", "hover", "pressed", "hover_pressed", "disabled", "focus" })
+            if (game.HasStylebox(style, Variation)) _close.AddThemeStyleboxOverride(style, game.GetStylebox(style, Variation));
+        foreach (string color in new[] { "font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color", "font_outline_color" })
+            if (game.HasColor(color, Variation)) _close.AddThemeColorOverride(color, game.GetColor(color, Variation));
+        if (game.HasFont("font", Variation)) _close.AddThemeFontOverride("font", game.GetFont("font", Variation));
+        if (game.HasFontSize("font_size", Variation)) _close.AddThemeFontSizeOverride("font_size", game.GetFontSize("font_size", Variation));
+        if (game.HasConstant("outline_size", Variation)) _close.AddThemeConstantOverride("outline_size", game.GetConstant("outline_size", Variation));
+        _close.AddThemeFontSizeOverride("font_size", 20);
+        _close.Text = "X";
+        _close.Icon = null;
+        _close.FocusMode = Control.FocusModeEnum.None;
+
+        // An overlay over the whole window (a plain Control, so the button keeps its own anchors), with the button
+        // pinned to the top-right corner. The overlay sits inside the panel's margins, so they are added back.
+        const float Size = 30, OutRight = -7, OutTop = 18;   // as the game's Bank Statistics panel: 7px in from the right edge, 18px above the top
+        StyleBox panel = Kit.Theme.GetStylebox("panel", "PanelContainer");
+        float right = panel.GetMargin(Side.Right) + OutRight, top = panel.GetMargin(Side.Top) + OutTop;
+        var overlay = new Control { MouseFilter = Control.MouseFilterEnum.Ignore };
+        _close.GetParent()?.RemoveChild(_close);
+        overlay.AddChild(_close);
+        Root.AddChild(overlay);
+        _close.SetAnchorsPreset(Control.LayoutPreset.TopRight);
+        _close.OffsetLeft = right - Size;
+        _close.OffsetRight = right;
+        _close.OffsetTop = -top;
+        _close.OffsetBottom = Size - top;
+        _close.GrowHorizontal = Control.GrowDirection.Begin;   // a wider minimum grows it inwards
+    }
 }

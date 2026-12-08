@@ -72,7 +72,7 @@ public class MeowOpen : IMod
         };
         GameBank.StacksChanged += () => _gridDirty = true;
 
-        MeowcoreApi.RegisterFeature("meowopen", Title, "Automatically open chests and other openable items.",
+        MeowcoreApi.RegisterFeature("meowopen", Title, "Opens chests and other openables.",
             icon: FirstOpenableIcon,
             open: ShowWindow,
             enabled: () => _settings.Enabled);   // the menu entry is green while auto open is on, grey while off
@@ -190,7 +190,7 @@ public class MeowOpen : IMod
         _win!.Open();   // MeowCore centres it when it is opened from the menu
     }
 
-    // Closing (its Close button, Back, the top-bar button): save, and run a pass over everything selected.
+    // Closing (its close button, the top-bar button): save, and run a pass over everything selected.
     void OnWindowClosed()
     {
         SaveSettings();
@@ -202,9 +202,6 @@ public class MeowOpen : IMod
         IWin win = Ui.MakeWindow(Title, 0, OnWindowClosed);   // width follows the grid
         win.SetIcon(FirstOpenableIcon());
         _win = win;
-        Button back = Ui.Btn("Back", MeowcoreApi.ShowMenu);
-        win.Header.AddChild(back);
-        win.Header.MoveChild(back, 0);
         VBoxContainer body = win.Body;
         body.AddThemeConstantOverride("separation", 10);
 
@@ -228,7 +225,7 @@ public class MeowOpen : IMod
         body.AddChild(actions);
         actions.AddChild(Ui.Btn("Select all", () => SetAll(true)));
         actions.AddChild(Ui.Btn("Clear", () => SetAll(false)));
-        Label note = Ui.Dim("Locked items can't be added or opened.");
+        Label note = Ui.Dim("Locked items are skipped.");
         note.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         note.HorizontalAlignment = HorizontalAlignment.Right;
         actions.AddChild(note);

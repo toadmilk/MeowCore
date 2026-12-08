@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using GamesByMalcs.Melvor2;
+using GamesByMalcs.Melvor2.Core;                     // ValueChangedEventArgs
 using GamesByMalcs.Melvor2.Core.CostTracking;        // CostTracker
 using GamesByMalcs.Melvor2.Entities.Ranching;        // RanchingEntity, RanchingPassiveComponent
 using Godot;
@@ -30,7 +31,6 @@ public class MeowRanch : IMod
     }
 
     const string Title = "Meow Ranch";
-    const int CheckEveryFrames = 30;   // about twice a second
 
     ModContext _ctx = null!;
     CharacterSettings<Settings> _store = null!;
@@ -38,8 +38,15 @@ public class MeowRanch : IMod
     Game? _game;
     RanchingEntity? _ranching;
     Texture2D? _icon;
-    int _frame;
     PageControls? _page;
+
+    // Nothing is polled: the game says when maintenance drops (MaintenanceUpdated, on its maintenance timer) and
+    // when the number of animals wanting pets changes (AnimalsWantingPetsChanged). Those set these flags (the game
+    // may raise them off the main thread), and the next frame acts on them. Also set on load and on a setting change.
+    volatile bool _checkRepair, _checkPet;
+    RanchingPassiveComponent? _watched;
+    EventHandler? _maintenanceHandler;
+    EventHandler<ValueChangedEventArgs<int>>? _petsHandler;
 
     // ui
     IWin? _win;
@@ -70,12 +77,38 @@ public class MeowRanch : IMod
         _ranching = game.Entities.GetAllObjects().OfType<RanchingEntity>().FirstOrDefault();
         if (_ranching == null) _ctx.Log("Ranching not found (game updated?).");
         _icon = LoadIcon(_ranching?.IconPath);
+        Watch();
+    }
+
+    void Watch()
+    {
+        Unwatch();
+        if (_ranching?.Passive is not { } ranch) return;
+        _maintenanceHandler = (_, _) => _checkRepair = true;
+        _petsHandler = (_, _) => _checkPet = true;
+        ranch.MaintenanceUpdated += _maintenanceHandler;
+        ranch.AnimalsWantingPetsChanged += _petsHandler;
+        _watched = ranch;
+        _checkRepair = _checkPet = true;   // whatever is already due
+    }
+
+    void Unwatch()
+    {
+        if (_watched != null)
+        {
+            if (_maintenanceHandler != null) _watched.MaintenanceUpdated -= _maintenanceHandler;
+            if (_petsHandler != null) _watched.AnimalsWantingPetsChanged -= _petsHandler;
+        }
+        _watched = null;
+        _maintenanceHandler = null;
+        _petsHandler = null;
     }
 
     void OnCharacterClosed(Game game)
     {
         if (_win is { Valid: true, Visible: true }) _win.Close();   // saves under the character it belongs to
         _page?.Remove();
+        Unwatch();
         _game = null;
         _ranching = null;
     }
@@ -87,10 +120,10 @@ public class MeowRanch : IMod
     void OnFrame()
     {
         if (_game != null) _page?.Tick();   // Meow Ranch's switches on the ranching page
-        if (++_frame % CheckEveryFrames != 0 || _game == null || GameAccess.IsComputingOffline) return;
-        if (_ranching?.Passive is not { } ranch) return;
-        if (_settings.AutoPet) TryPet(ranch);
-        if (_settings.AutoRepair) TryRepair(ranch);
+        if ((!_checkPet && !_checkRepair) || _game == null || GameAccess.IsComputingOffline) return;   // flags kept until offline catch-up ends
+        if (_watched is not { } ranch) return;
+        if (_checkPet) { _checkPet = false; if (_settings.AutoPet) TryPet(ranch); }
+        if (_checkRepair) { _checkRepair = false; if (_settings.AutoRepair) TryRepair(ranch); }
     }
 
     // "Pet All": only when an animal is asking for pets (the count the Ranching page shows next to the button).
@@ -132,6 +165,7 @@ public class MeowRanch : IMod
 
     void SaveSettings()
     {
+        _checkRepair = _checkPet = true;   // a switch or the % changed: act on it now, not at the next maintenance tick
         if (_game != null) _store.Save(_game, _settings);
     }
 
@@ -151,9 +185,6 @@ public class MeowRanch : IMod
         IWin win = Ui.MakeWindow(Title, 0, SaveSettings);
         win.SetIcon(_icon);
         _win = win;
-        Button back = Ui.Btn("Back", MeowcoreApi.ShowMenu);
-        win.Header.AddChild(back);
-        win.Header.MoveChild(back, 0);
         VBoxContainer body = win.Body;
         body.AddThemeConstantOverride("separation", 10);
         _checks.Clear();
@@ -166,7 +197,7 @@ public class MeowRanch : IMod
         repairRow.AddChild(new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Ignore });
         var belowRow = new HBoxContainer { SizeFlagsVertical = Control.SizeFlags.ShrinkCenter };
         belowRow.AddThemeConstantOverride("separation", Ui.IconGap);
-        belowRow.AddChild(new Label { Text = "when maintenance is below", VerticalAlignment = VerticalAlignment.Center });
+        belowRow.AddChild(new Label { Text = "when below", VerticalAlignment = VerticalAlignment.Center });
         _below = Ui.Number(1, 100, _settings.RepairBelow);
         _below.Suffix = "%";
         _below.CustomMinimumSize = new Vector2(96, 0);
@@ -177,9 +208,7 @@ public class MeowRanch : IMod
         // Pet All
         body.AddChild(Ui.Indent(MakeCheck("Pet animals", () => _settings.AutoPet, v => { _settings.AutoPet = v; SaveSettings(); }), 8));
 
-        body.AddChild(Ui.Hint("Repairs your enclosures once their maintenance drops below the level you choose, as far as "
-            + "your materials allow, and gives a pet to any animal that wants one. Repairing little and often costs more in "
-            + "total, so a lower level wastes less. 75% is recommended.", 520));
+        body.AddChild(Ui.Hint("Lower % = fewer, cheaper repairs. 75% recommended.", 520));
     }
 
     Control MakeCheck(string label, Func<bool> get, Action<bool> changed)

@@ -76,7 +76,7 @@ public static class RecentEvents
     public static string Escape(string text) => text.Replace("[", "[lb]");
 
     /// <summary>An entry with a fixed title, description and icon, in MeowCore's own category
-    /// (<see cref="EventFilter.Category"/>), so the "MeowCore notifications" filter row hides it.</summary>
+    /// (<see cref="EventFilter.Category"/>), so the "Meow Core" filter row hides it.</summary>
     public sealed class ModEventLogEntry : EventLogEntry
     {
         readonly string _title;

@@ -1,13 +1,17 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Text.Json;
 using GamesByMalcs.Melvor2;
+using GamesByMalcs.Melvor2.Saves;   // SaveManager
 
 namespace Meowcore;
 
 /// <summary>
-/// Settings kept per character in one JSON file: { "Character name": { ...T... }, ... }.
+/// Settings kept per character in one JSON file, keyed by the save's ID: { "save ID": { ...T... }, ... }.
+/// Each save also writes a "Character name" entry, used when a save has no entry of its own yet: older settings
+/// (from before the ID was used) and copies made in the game's save menu (a copy gets a new ID).
 /// <code>
 /// var store = new CharacterSettings&lt;MySettings&gt;(ctx.Directory);   // mods\MyMod\settings.json
 /// MySettings s = store.Load(game);  ...  store.Save(game, s);
@@ -26,7 +30,8 @@ public sealed class CharacterSettings<T> where T : class, new()
     public T Load(Game game)
     {
         Dictionary<string, T> all = ReadAll();
-        return all.TryGetValue(game.CharacterName, out T? mine) && mine != null ? mine : new T();
+        if (SaveId() is { } id && all.TryGetValue(id, out T? mine) && mine != null) return mine;
+        return all.TryGetValue(game.CharacterName, out T? named) && named != null ? named : new T();
     }
 
     public void Save(Game game, T value)
@@ -34,10 +39,25 @@ public sealed class CharacterSettings<T> where T : class, new()
         try
         {
             Dictionary<string, T> all = ReadAll();
+            if (SaveId() is { } id) all[id] = value;
             all[game.CharacterName] = value;
             File.WriteAllText(_file, JsonSerializer.Serialize(all, s_write));
         }
         catch (Exception ex) { MeowcoreApi.Log($"Could not save {_file}: {ex.Message}"); }
+    }
+
+    static PropertyInfo? s_activeSaveId;
+
+    // The open save's ID (SaveManager.ActiveSaveId, not public), or null if it can't be read.
+    static string? SaveId()
+    {
+        try
+        {
+            if (!SaveManager.HasActiveSaveId) return null;
+            s_activeSaveId ??= typeof(SaveManager).GetProperty("ActiveSaveId", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            return s_activeSaveId?.GetValue(null) is Guid g && g != Guid.Empty ? g.ToString() : null;
+        }
+        catch { return null; }
     }
 
     Dictionary<string, T> ReadAll()

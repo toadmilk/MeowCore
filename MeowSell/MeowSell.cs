@@ -83,7 +83,7 @@ public class MeowSell : IMod
         };
         GameBank.StacksChanged += () => _gridDirty = true;
 
-        MeowcoreApi.RegisterFeature("meowsell", Title, "Automatically sell selected items when they enter your bank.",
+        MeowcoreApi.RegisterFeature("meowsell", Title, "Sells chosen items as they reach the bank.",
             icon: () => _coinIcon,
             open: ShowWindow,
             enabled: () => _settings.Enabled);   // the menu entry is green while auto sell is on, grey while off
@@ -319,9 +319,6 @@ public class MeowSell : IMod
         IWin win = Ui.MakeWindow(Title, 0, OnWindowClosed);
         win.SetIcon(_coinIcon);
         _win = win;
-        Button back = Ui.Btn("Back", MeowcoreApi.ShowMenu);
-        win.Header.AddChild(back);
-        win.Header.MoveChild(back, 0);
         VBoxContainer body = win.Body;
         body.AddThemeConstantOverride("separation", 10);
 
@@ -379,7 +376,7 @@ public class MeowSell : IMod
         _shown = Ui.Dim("");
         _shown.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         footer.AddChild(_shown);
-        footer.AddChild(Ui.Dim("Locked items can't be added or sold. Selling waits until this window is closed."));
+        footer.AddChild(Ui.Dim("Locked items are skipped. Selling waits until this window is closed."));
     }
 
     Control MakeCheck(string label, Func<bool> get, Action<bool> changed)

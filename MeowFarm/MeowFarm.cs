@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using GamesByMalcs.Melvor2;
+using GamesByMalcs.Melvor2.Core;                              // ValueChangedEventArgs
 using GamesByMalcs.Melvor2.Core.CostTracking;                 // CostTracker
 using GamesByMalcs.Melvor2.Core.InventoryWalletTransactions;  // InventoryWalletTransactionResult
 using GamesByMalcs.Melvor2.Data.Items;                        // Item
@@ -31,6 +32,7 @@ public partial class MeowFarm : IMod
     public sealed class Settings
     {
         public bool Enabled { get; set; } = false;                                   // master switch: off = nothing is changed
+        public bool ShowNotifications { get; set; } = true;                          // the Recent Events notices
         public bool AutoBuyWine { get; set; } = true; 
         public int WineKeep { get; set; } = 100;                                     // buy Wine when the bank has fewer than this
         public long WineMinGold { get; set; } = 100_000;                                     // never let buying Wine take gold below this
@@ -61,7 +63,6 @@ public partial class MeowFarm : IMod
     };
 
     const string Title = "Meow Farm";
-    const int FarmEveryFrames = 120;   // about every two seconds
 
     ModContext _ctx = null!;
     CharacterSettings<Settings> _store = null!;
@@ -69,15 +70,25 @@ public partial class MeowFarm : IMod
     Game? _game;
     FarmingEntity? _farming;
     Texture2D? _icon;
-    int _frame;
     PageButton? _page;
+
+    // Nothing is polled. The game's farming events (a seed planted, a crop grown or harvested, a plot composted,
+    // automation costs paid, a seed unlocked, a plot bought) and bank gains of the items farming uses (seeds, crops,
+    // composts, Wine) set these flags, and the next frame acts on them. Also set on load and on a setting change.
+    // The flags may be set off the main thread. Wine is checked on the same events, so it is bought right after the
+    // game's automations use some (or a crop grows, is planted or harvested).
+    volatile bool _checkFarm, _checkWine, _checkLocks;
+    HashSet<Item> _needed = new();   // locked in the bank while auto farm is on
+    FarmingPassiveComponent? _watched;
+    readonly List<Action> _unwatch = new();
+    HashSet<Item> _farmItems = new();
 
     // ui
     IWin? _win;
     BaseButton? _wineCheck;
     SpinBox? _wineKeep;
     SpinBox? _wineFloor;
-    BaseButton? _master;
+    BaseButton? _master, _notifyCheck;
     GridContainer? _panels;
     List<ActiveFarmingCategory> _categories = new();
 
@@ -86,13 +97,12 @@ public partial class MeowFarm : IMod
         _ctx = ctx;
         _store = new CharacterSettings<Settings>(ctx.Directory);
         ctx.Frame += OnFrame;
-        _page = new PageButton(() => _icon, () => _win is { Valid: true, Visible: true },
-            () => $"Meow Farm: auto farm is {(_settings.Enabled ? "on" : "off")}. Click to open or close.", ToggleWindow, ctx.Log);
+        _page = new PageButton(() => _icon, () => _win is { Valid: true, Visible: true }, ToggleWindow, ctx.Log);
 
         GameSession.Opened += OnCharacterOpened;
         GameSession.Closed += OnCharacterClosed;
 
-        MeowcoreApi.RegisterFeature("meowfarm", Title, "Picks each farming plot's seed and compost by your priority; the game's own farming automations still incur the Wine cost.",
+        MeowcoreApi.RegisterFeature("meowfarm", Title, "Picks seeds and compost for each plot type.",
             icon: () => _icon,
             open: ShowWindow,
             enabled: () => _settings.Enabled);   // green while auto farm is on, grey while off
@@ -107,6 +117,7 @@ public partial class MeowFarm : IMod
         _icon = LoadIcon(_farming?.IconPath);
         _categories = _farming?.Passive.ActiveCategories.Values.ToList() ?? new();
         foreach (var cat in _categories) Category(cat);   // fill in new categories and seeds
+        Watch();
         MillOpened();
     }
 
@@ -114,6 +125,7 @@ public partial class MeowFarm : IMod
     {
         if (_win is { Valid: true, Visible: true }) _win.Close();   // saves under the character it belongs to
         _page?.Remove();
+        Unwatch();
         MillClosed();
         _game = null;
         _farming = null;
@@ -128,10 +140,84 @@ public partial class MeowFarm : IMod
     {
         if (_game != null) _page?.Tick();   // the Meow Farm button on the farming page
         if (_game != null) MillFrame();      // the grain mill panel and automation
-        if (++_frame % FarmEveryFrames != 0 || _game == null || !_settings.Enabled || GameAccess.IsComputingOffline) return;
+        if (_game == null || !_settings.Enabled || GameAccess.IsComputingOffline || _watched is not { } farm) return;   // flags kept for later
+        if (_checkWine)
+        {
+            _checkWine = false;
+            if (_settings.AutoBuyWine) WineResult(farm.Shop, BuyWine(farm.Shop));
+        }
+        if (_checkLocks)
+        {
+            _checkLocks = false;
+            LockNeeded();
+        }
+        if (_checkFarm && _win is not { Valid: true, Visible: true })   // waits while the settings are being changed
+        {
+            _checkFarm = false;
+            PickSeeds(farm);
+        }
+    }
+
+    void Watch()
+    {
+        Unwatch();
         if (_farming?.Passive is not { } farm) return;
-        if (_settings.AutoBuyWine) BuyWine(farm.Shop);
-        PickSeeds(farm);
+        _watched = farm;
+        void Both() { _checkFarm = true; _checkWine = true; }
+        EventHandler<FarmingPlotRecipeEventArgs> recipe = (_, _) => Both();
+        EventHandler<FarmingRecipeHarvestedEventArgs> harvested = (_, _) => Both();
+        EventHandler<PlotCompostedEventArgs> composted = (_, _) => Both();
+        EventHandler<FarmingAutomationEventArgs> paid = (_, _) => Both();
+        EventHandler costsChanged = (_, _) => Both();
+        farm.RecipePlanted += recipe; farm.RecipeGrown += recipe; farm.RecipeHarvested += harvested;
+        farm.PlotComposted += composted; farm.AutomationCostsConsumed += paid; farm.AutomationCostsChanged += costsChanged;
+        _unwatch.Add(() =>
+        {
+            farm.RecipePlanted -= recipe; farm.RecipeGrown -= recipe; farm.RecipeHarvested -= harvested;
+            farm.PlotComposted -= composted; farm.AutomationCostsConsumed -= paid; farm.AutomationCostsChanged -= costsChanged;
+        });
+        foreach (ActiveFarmingCategory cat in _categories)
+        {
+            EventHandler<ValueChangedEventArgs<int>> changed = (_, _) => { Both(); _checkLocks = true; };
+            cat.UnlockedRecipeCountChanged += changed; cat.PurchasedPlotCountChanged += changed;
+            _unwatch.Add(() => { cat.UnlockedRecipeCountChanged -= changed; cat.PurchasedPlotCountChanged -= changed; });
+        }
+
+        // the items farming cares about, for the bank's ItemGained (seeds, crops, composts, Wine)
+        _farmItems = new HashSet<Item>();
+        foreach (ActiveFarmingCategory cat in _categories)
+            foreach (FarmingRecipe r in cat.Recipes)
+            {
+                if (r.Product?.Item is { } crop) _farmItems.Add(crop);
+                foreach (var seed in r.Ingredients?.Items ?? Enumerable.Empty<ItemQuantity>()) _farmItems.Add(seed.Item);
+                foreach (var cost in r.AutomationCosts?.Items ?? Enumerable.Empty<ItemQuantity>()) _farmItems.Add(cost.Item);
+            }
+        foreach (Item c in CompostItems()) _farmItems.Add(c);
+        if (WinePurchase(farm.Shop)?.Provides.Items[0].Item is { } wine) _farmItems.Add(wine);
+        Action<Item> gained = item =>
+        {
+            if (!_farmItems.Contains(item)) return;
+            Both();
+            if (_settings.Enabled && _needed.Contains(item)) GameBank.Lock(item);   // before Meow Sell (if installed) can sell it
+        };
+        GameBank.ItemGained += gained;
+        _unwatch.Add(() => GameBank.ItemGained -= gained);
+
+        Both();   // whatever is already due
+        _checkLocks = true;
+    }
+
+    void Unwatch()
+    {
+        foreach (Action undo in _unwatch)
+        {
+            try { undo(); } catch { }
+        }
+        _unwatch.Clear();
+        _watched = null;
+        _needed = new HashSet<Item>();
+        _wineWarned = false;
+        _noSeedsWarned.Clear();
     }
 
     // ================= Wine for the game's automation =================
@@ -141,30 +227,85 @@ public partial class MeowFarm : IMod
         LocalId(p.Id) == "Wine" && p.Provides?.Items.Count == 1 && LocalId(p.Provides.Items[0].Item.Id) == "Wine");
 
     // Top the bank's Wine back up to the amount you keep, buying only what you can afford, through the shop's Buy.
-    void BuyWine(ShopComponent shop)
+    // Null when it is topped up (or nothing was needed); otherwise why it couldn't buy all it wanted.
+    string? BuyWine(ShopComponent shop)
     {
-        if (WinePurchase(shop) is not { } wine) return;
-        if (!wine.Requirements.AreMet) return;   // the shop's Buy button would be disabled too
+        if (WinePurchase(shop) is not { } wine) return null;
         int have = GameBank.Quantity(wine.Provides.Items[0].Item);
         int perBuy = Math.Max(1, wine.Provides.Items[0].Quantity);
         int want = (_settings.WineKeep - have + perBuy - 1) / perBuy;
-        if (want <= 0) return;
+        if (want <= 0) return null;
+        if (!wine.Requirements.AreMet) return "not unlocked";   // its Buy button is disabled too
+        int wanted = want;
+        string? reason = null;
         try
         {
-            using (CostTracker costs = shop.GetPurchaseCostTracker(wine)) want = Math.Min(want, costs.MaxAffordable);
+            using (CostTracker costs = shop.GetPurchaseCostTracker(wine))
+                if (costs.MaxAffordable < want) { want = costs.MaxAffordable; reason = "not enough gold"; }
             // the gold floor: only spend what is above it (by the shop's listed price; discounts only leave more)
             foreach (var price in wine.Costs.Currencies)
             {
                 if (price.Quantity <= 0) continue;
                 long spare = shop.Wallet.GetQuantity(price.Currency) - _settings.WineMinGold;
-                want = (int)Math.Min(want, Math.Max(0, spare / price.Quantity));
+                int allowed = (int)Math.Min(int.MaxValue, Math.Max(0, spare / price.Quantity));
+                if (allowed < want) { want = allowed; reason = $"gold floor of {_settings.WineMinGold:N0} GP"; }
             }
-            want = shop.CapPurchaseQuantity(wine, want);
-            if (want <= 0) return;
+            int capped = shop.CapPurchaseQuantity(wine, want);
+            if (capped < want) { want = capped; reason ??= "shop limit"; }
+            if (want <= 0) return reason ?? "shop limit";
             InventoryWalletTransactionResult result = shop.ProcessPurchase(wine, want);
-            if (result != InventoryWalletTransactionResult.Success) _ctx.Log($"Could not buy Wine: {result}");
+            if (result != InventoryWalletTransactionResult.Success)
+            {
+                _ctx.Log($"Could not buy Wine: {result}");
+                return "purchase failed";
+            }
+            return want < wanted ? reason : null;
         }
-        catch (Exception ex) { _ctx.Log($"Could not buy Wine: {ex.Message}"); }
+        catch (Exception ex)
+        {
+            _ctx.Log($"Could not buy Wine: {ex.Message}");
+            return "purchase failed";
+        }
+    }
+
+    // A Recent Events notice the first time buying Wine falls short, and again only after it has worked since.
+    bool _wineWarned;
+
+    void WineResult(ShopComponent shop, string? failed)
+    {
+        if (failed == null) { _wineWarned = false; return; }
+        if (_wineWarned || _game == null) return;
+        _wineWarned = true;
+        if (!_settings.ShowNotifications) return;
+        Item? wine = WinePurchase(shop)?.Provides.Items[0].Item;
+        int have = wine != null ? GameBank.Quantity(wine) : 0;
+        // the list shows icons only inline (the entry's own icon is for the rare-event popup)
+        string text = $"Couldn't buy {RecentEvents.Icon(wine?.Icon)}Wine ({failed}). [b]{have:N0}[/b] left.";
+        if (!RecentEvents.Post(_game, Title, text, wine?.Icon, log: _ctx.Log))
+            Ui.Toast($"Couldn't buy Wine ({failed})", wine?.Icon);
+    }
+
+    // Locks what Meow Farm uses while auto farm is on (the Wine it buys, and the seeds and composts left on in each
+    // plot type's lists), with the bank's own lock, so they aren't sold. Never unlocks anything.
+    void LockNeeded()
+    {
+        _needed = new HashSet<Item>();
+        if (!_settings.Enabled || _watched is not { } farm) return;
+        if (_settings.AutoBuyWine && WinePurchase(farm.Shop)?.Provides.Items[0].Item is { } wine) _needed.Add(wine);
+        foreach (ActiveFarmingCategory cat in _categories)
+        {
+            if (!_settings.Farming.TryGetValue(cat.Data.Id, out CategorySettings? s)) continue;
+            if (s.Enabled)
+            {
+                var off = new HashSet<string>(s.Disabled);
+                foreach (FarmingRecipe r in cat.Recipes)
+                    if (!off.Contains(r.Id))
+                        foreach (var seed in r.Ingredients?.Items ?? Enumerable.Empty<ItemQuantity>()) _needed.Add(seed.Item);
+            }
+            if (s.CompostEnabled && cat.Data.CanCompost)
+                foreach (Item c in CompostItems()) if (!s.CompostDisabled.Contains(c.Id)) _needed.Add(c);
+        }
+        foreach (Item item in _needed) GameBank.Lock(item);
     }
 
     // ================= farming: seed priorities =================
@@ -227,7 +368,6 @@ public partial class MeowFarm : IMod
     // Only the seed choice changes (the plot's seed menu); planting is left to the game's auto plant.
     void PickSeeds(FarmingPassiveComponent farm)
     {
-        if (_win is { Valid: true, Visible: true }) return;   // wait while the settings are being changed
         foreach (ActiveFarmingCategory cat in _categories)
         {
             if (!_settings.Farming.TryGetValue(cat.Data.Id, out CategorySettings? s)) continue;
@@ -235,34 +375,52 @@ public partial class MeowFarm : IMod
             if (!s.Enabled && !composts) continue;
             List<FarmingRecipe> ordered = s.Enabled ? OrderedSeeds(cat, s) : new();
             List<Item> compostOrder = composts ? OrderedComposts(s) : new();
+            int plots = 0, seedless = 0;
             foreach (ActiveFarmingPlot plot in cat.Plots)
             {
                 if (!plot.IsPurchased || _settings.IgnoredPlots.Contains(plot.Plot.Id)) continue;
+                plots++;
                 try
                 {
-                    if (s.Enabled) PickSeed(farm, plot, ordered);
+                    if (s.Enabled && !PickSeed(farm, plot, ordered)) seedless++;
                     if (composts) PickCompost(farm, plot, compostOrder);
                 }
                 catch (Exception ex) { _ctx.Log($"Could not pick for {plot.Plot.Id}: {ex.Message}"); }
             }
+            NoSeedsNotice(cat, s.Enabled && plots > 0 && seedless == plots);
         }
     }
 
-    void PickSeed(FarmingPassiveComponent farm, ActiveFarmingPlot plot, List<FarmingRecipe> ordered)
+    // A Recent Events notice when none of a plot type's seeds can be planted (all off, locked or out of stock):
+    // once when it starts, and again only after it has had seeds since.
+    readonly HashSet<string> _noSeedsWarned = new();
+
+    void NoSeedsNotice(ActiveFarmingCategory cat, bool none)
+    {
+        string id = cat.Data.Id;
+        if (!none) { _noSeedsWarned.Remove(id); return; }
+        if (!_noSeedsWarned.Add(id) || _game == null || !_settings.ShowNotifications) return;
+        string text = $"{cat.Data.DisplayName.Text}: no seeds left to plant.";
+        if (!RecentEvents.Post(_game, Title, RecentEvents.Icon(cat.Data.Icon) + RecentEvents.Escape(text), cat.Data.Icon, log: _ctx.Log))
+            Ui.Toast(text, cat.Data.Icon);
+    }
+
+    // False when nothing on the list can be planted on this plot right now.
+    bool PickSeed(FarmingPassiveComponent farm, ActiveFarmingPlot plot, List<FarmingRecipe> ordered)
     {
         FarmingRecipe? current = plot.SelectedRecipe?.Recipe;
         foreach (FarmingRecipe recipe in ordered)
         {
             if (ReferenceEquals(recipe, current))
             {
-                if (plot.CanAffordSelectedRecipe()) return;   // already on the best seed you can plant
+                if (plot.CanAffordSelectedRecipe()) return true;   // already on the best seed you can plant
                 continue;
             }
             if (!CanPlant(farm, plot, recipe)) continue;
             plot.SelectRecipe(recipe);   // the plot's seed menu
-            return;
+            return true;
         }
-        // nothing on the list can be planted right now: leave the plot's seed alone
+        return false;   // nothing on the list can be planted right now: leave the plot's seed alone
     }
 
     // The seeds of a category in the order they should be tried: custom order, or fewest of the crop in the bank.
@@ -329,6 +487,7 @@ public partial class MeowFarm : IMod
 
     void SaveSettings()
     {
+        _checkFarm = _checkWine = _checkLocks = _millCheck = true;   // a setting changed: act on it now
         if (_game != null) _store.Save(_game, _settings);
     }
 
@@ -350,6 +509,7 @@ public partial class MeowFarm : IMod
         if (_win is not { Valid: true }) BuildWindow();
         if (_master != null && GodotObject.IsInstanceValid(_master)) _master.SetPressedNoSignal(_settings.Enabled);
         if (_wineCheck != null && GodotObject.IsInstanceValid(_wineCheck)) _wineCheck.SetPressedNoSignal(_settings.AutoBuyWine);
+        if (_notifyCheck != null && GodotObject.IsInstanceValid(_notifyCheck)) _notifyCheck.SetPressedNoSignal(_settings.ShowNotifications);
         if (_wineKeep != null && GodotObject.IsInstanceValid(_wineKeep)) _wineKeep.SetValueNoSignal(_settings.WineKeep);
         if (_wineFloor != null && GodotObject.IsInstanceValid(_wineFloor)) _wineFloor.SetValueNoSignal(_settings.WineMinGold);
         BuildPanels();
@@ -362,9 +522,6 @@ public partial class MeowFarm : IMod
         IWin win = Ui.MakeWindow(Title, 0, SaveSettings);   // width follows the panels
         win.SetIcon(_icon);
         _win = win;
-        Button back = Ui.Btn("Back", MeowcoreApi.ShowMenu);
-        win.Header.AddChild(back);
-        win.Header.MoveChild(back, 0);
         VBoxContainer body = win.Body;
         body.AddThemeConstantOverride("separation", 10);
 
@@ -374,6 +531,9 @@ public partial class MeowFarm : IMod
         _master = Ui.Check("Auto farm", _settings.Enabled, v => { _settings.Enabled = v; SaveSettings(); UpdateDim(); });
         _master.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
         top.AddChild(_master);
+        _notifyCheck = Ui.Check("Show notifications", _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); });
+        _notifyCheck.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
+        top.AddChild(_notifyCheck);
 
         // Wine pays for the game's automation: keep some in the bank, bought from the shop
         _wineCheck = Ui.Check("Auto buy Wine", _settings.AutoBuyWine, v => { _settings.AutoBuyWine = v; SaveSettings(); });
@@ -408,7 +568,7 @@ public partial class MeowFarm : IMod
         body.AddChild(_panels);
 
         Label note = Ui.Dim("Meow Farm only picks each plot's seed and compost; the game's own farming automations still incur the Wine cost. "
-            + "A plot that is already empty needs planting once by hand.");
+            + "A plot that is already empty needs planting once by hand. The seeds, compost and Wine it uses are locked in the bank.");
         note.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         note.CustomMinimumSize = new Vector2(200, 0);
         body.AddChild(note);
@@ -669,7 +829,6 @@ public partial class MeowFarm : IMod
     Button ResetButton(string tooltip, Action reset)
     {
         Button b = Ui.Btn("Reset", () => { reset(); SaveSettings(); BuildPanels(); });
-        b.TooltipText = tooltip;
         return b;
     }
 

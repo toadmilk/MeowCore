@@ -16,7 +16,7 @@ Quality-of-life mods for Melvor Idle 2.
 - **Meow Farm** (`MeowFarm/`): picks each farming plot's seed (custom order or fewest crops in bank) and compost
   by a priority you set; the game's own farming automations still incur the Wine cost.
   Also switches the game's Auto Plant / Harvest / Water / Compost for a whole plot type at once, shows each plot
-  type's estimated Wine per day, and can keep Wine topped up from the shop. It never plants, harvests or composts
+  type's estimated Wine per day, and can keep Wine topped up from the shop. Locks the seeds, compost and Wine it uses in the bank so they aren't sold. Posts a Recent Events notice if it can't buy enough Wine or a plot type runs out of seeds to plant. It never plants, harvests or composts
   itself. On the mill page it can keep the mill running, top up its stored
   goods after each Mill Farm harvest, and switch product by priority.
 ![Meow Farm](docs/meow-farm.png)

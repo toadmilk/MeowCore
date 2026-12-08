@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using GamesByMalcs.Melvor2.Core;                              // ValueChangedEventArgs
 using GamesByMalcs.Melvor2.Data.Items;         // Item
 using GamesByMalcs.Melvor2.Entities.Farming;   // FarmingGrainMillComponent, ActiveGrainMillRecipe, GrainMillView
 using Godot;
@@ -41,22 +42,35 @@ public partial class MeowFarm
 
     volatile bool _millProduced;          // set by the game's GrainMillProduced event (maybe off the main thread)
     volatile bool _millHarvested;         // a Mill Farm crop was just harvested (the game's RecipeHarvested event)
+    volatile bool _millCheck;             // the mill started or stopped, its product changed, or a setting changed
+    EventHandler<ValueChangedEventArgs<bool>>? _millActiveHandler;
+    EventHandler<ValueChangedEventArgs<ActiveGrainMillRecipe>>? _millRecipeHandler;
     EventHandler? _millProducedHandler;
     EventHandler<FarmingRecipeHarvestedEventArgs>? _millHarvestHandler;
     FarmingGrainMillComponent? _mill;
     GrainMillView? _millView;
     PanelContainer? _millPanel;
     bool _millShown, _millLogged;
-    int _millMisses;
+    bool _millSearched;   // the one scene search per character (after that, NodeAdded tells us)
     GrainMillView? _millAdded;   // a mill page the game just added (the page was opened)
     bool _millWatching;
 
     void MillOpened()
     {
+        _millSearched = false;
         _mill = _farming?.GrainMill;
         if (_mill == null) return;
         _millProducedHandler = (_, _) => _millProduced = true;
         _mill.GrainMillProduced += _millProducedHandler;
+        _millActiveHandler = (_, _) => _millCheck = true;        // stopped (ran out of something) or started
+        _millRecipeHandler = (_, _) => _millCheck = true;        // product picked by hand
+        _mill.IsActiveChanged += _millActiveHandler;
+        _mill.SelectedRecipeChanged += _millRecipeHandler;
+        _millCheck = true;                                       // whatever is already due
+        // Offline progress for a character being loaded runs before mods see it (mod frames are paused while the
+        // game computes it, and the character only counts as open after), so its Mill Farm harvests were never
+        // heard. Treat loading as a harvest: top the stored goods up once from what the night brought in.
+        _millHarvested = true;
         if (!_millWatching)
         {
             // the game builds the mill page when it is opened: pick it up the moment it is added
@@ -75,6 +89,10 @@ public partial class MeowFarm
     void MillClosed()
     {
         if (_mill != null && _millProducedHandler != null) _mill.GrainMillProduced -= _millProducedHandler;
+        if (_mill != null && _millActiveHandler != null) _mill.IsActiveChanged -= _millActiveHandler;
+        if (_mill != null && _millRecipeHandler != null) _mill.SelectedRecipeChanged -= _millRecipeHandler;
+        _millActiveHandler = null;
+        _millRecipeHandler = null;
         if (_farming?.Passive is { } farm && _millHarvestHandler != null) farm.RecipeHarvested -= _millHarvestHandler;
         _millProducedHandler = null;
         _millHarvestHandler = null;
@@ -85,16 +103,18 @@ public partial class MeowFarm
         _millShown = false;
     }
 
-    // Every frame: keep the panel next to the mill page; every two seconds (or right after a product is finished)
-    // do the automation.
+    // Every frame: keep the panel next to the mill page. The automation runs only when the game says something
+    // happened (a product finished, a Mill Farm harvest, the mill started or stopped, its product changed) or a
+    // setting changed: nothing is polled.
     void MillFrame()
     {
         MillPanelTick();
         bool produced = _millProduced, harvested = _millHarvested;
-        if (!produced && !harvested && _frame % FarmEveryFrames != 0) return;
+        if (!produced && !harvested && !_millCheck) return;
         if (_mill is not { } mill || GameAccess.IsComputingOffline) return;   // flags kept for after offline progress
         _millProduced = false;
         _millHarvested = false;
+        _millCheck = false;
         try { MillAutomate(mill, produced, harvested); }
         catch (Exception ex)
         {
@@ -212,11 +232,12 @@ public partial class MeowFarm
                 }
                 else
                 {
-                    if (_frame % (60 * Math.Min(1 + _millMisses / 10, 5)) != 0) return;
+                    // once per character, in case the page was already there; after that NodeAdded catches every new one
+                    if (_millSearched) return;
+                    _millSearched = true;
                     _millView = GameAccess.FindNode<GrainMillView>(Ui.Tree.Root);
                 }
-                if (_millView == null) { _millMisses++; return; }
-                _millMisses = 0;
+                if (_millView == null) return;
                 if (_millPanel != null && GodotObject.IsInstanceValid(_millPanel)) _millPanel.QueueFree();
                 _millPanel = new PanelContainer { TopLevel = true, Name = "MeowMillPanel", ThemeTypeVariation = "Card" };
                 Ui.UseKitTheme(_millPanel);
@@ -297,7 +318,7 @@ public partial class MeowFarm
             + "one can't be made, so no progress is lost.";
         switchRow.AddChild(sw);
         switchRow.AddChild(Spacer());
-        var priority = new OptionButton { TooltipText = "Custom order: the first product the mill can make.\nFewest in bank: the product you have the fewest of.\nWith Fewest in bank, when Grain is picked, the Grain recipe that gives the most Grain (that you have the ingredients for) is used." };
+        var priority = new OptionButton { TooltipText = "Custom order: the first product the mill can make.\nFewest in bank: the product you have the least of." };
         priority.AddItem("Custom order");
         priority.AddItem("Fewest in bank");
         priority.Selected = s.Priority == PriorityLowest ? 1 : 0;

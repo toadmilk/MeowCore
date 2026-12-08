@@ -8,7 +8,7 @@ using MelvorModLoader;
 namespace Meowcore;
 
 /// <summary>
-/// Puts one row, "MeowCore notifications", into the game's own Recent Events filter ("Event Filtering": Skill
+/// Puts one row, "Meow Core", into the game's own Recent Events filter ("Event Filtering": Skill
 /// Level Up, ..., Item Lost due to Bank Full). It shows or hides every entry any MeowCore mod posts through
 /// <see cref="RecentEvents"/>, the same way the game's rows do.
 ///
@@ -22,7 +22,7 @@ namespace Meowcore;
 public static class EventFilter
 {
     /// <summary>The row's text.</summary>
-    public const string RowText = "Meow Core Notifications";
+    public const string RowText = "Meow Core";
     const string RowName = "MeowcoreFilter";
 
     static Node? s_view;           // the game's EventLogView, found once

@@ -24,7 +24,6 @@ sealed class PageButton
 
     readonly Func<Texture2D?> _icon;
     readonly Action _open;
-    readonly Func<string> _tooltip;
     readonly Func<bool> _isOpen;   // the Meow Farm window is open: the button shows green
     readonly Action<string> _log;
 
@@ -32,15 +31,14 @@ sealed class PageButton
     Control? _categories;
     Button? _button;
     TextureRect? _pic;
-    int _frame, _misses;
+    bool _searched;   // the one scene search per character (after that, NodeAdded tells us)
     FarmingCategorySelect? _added;   // a plot type bar the game just added (the farming page was opened)
     bool _logged;
     bool _looked;   // the plot type buttons' look has been copied onto the button
 
-    public PageButton(Func<Texture2D?> icon, Func<bool> on, Func<string> tooltip, Action open, Action<string> log)
+    public PageButton(Func<Texture2D?> icon, Func<bool> on, Action open, Action<string> log)
     {
         _icon = icon;
-        _tooltip = tooltip;
         _isOpen = on;
         _open = open;
         _log = log;
@@ -71,9 +69,10 @@ sealed class PageButton
         _pic = null;
         _select = null;
         _categories = null;
+        _searched = false;
     }
 
-    // Find the plot type bar (searched for at most every second, less often after misses) and put the button on it.
+    // Find the plot type bar (handed over by NodeAdded, or one search per character) and put the button on it.
     bool Find()
     {
         if (_select != null && GodotObject.IsInstanceValid(_select) && _select.IsInsideTree()
@@ -87,11 +86,12 @@ sealed class PageButton
         }
         else
         {
-            if (++_frame % (60 * Math.Min(1 + _misses / 10, 5)) != 0) return false;
+            // once per character, in case the bar was already there; after that NodeAdded catches every new one
+            if (_searched) return false;
+            _searched = true;
             _select = GameAccess.FindNode<FarmingCategorySelect>(Ui.Tree.Root);
         }
-        if (_select == null) { _misses++; return false; }
-        _misses = 0;
+        if (_select == null) return false;
         _categories = _select.GetNodeOrNull<Control>(ContainerPath);
         if (_categories == null)
         {
@@ -139,10 +139,25 @@ sealed class PageButton
             b.AddThemeStyleboxOverride("normal", normal);
             b.AddThemeStyleboxOverride("hover", hover!);
             b.AddThemeStyleboxOverride("pressed", selected);
-            b.AddThemeStyleboxOverride("hover_pressed", selected);
+            // hovered while open: the game's own hover-pressed look if it has one, else the selected box a bit brighter
+            StyleBox? hoverPressed = Hidden(cat, "HoverPressedStyle") as StyleBox;
+            if (hoverPressed == null || ReferenceEquals(hoverPressed, selected)) hoverPressed = Brighter(selected);
+            b.AddThemeStyleboxOverride("hover_pressed", hoverPressed);
             _looked = true;
             return;
         }
+    }
+
+    // A copy of a box drawn a little lighter (for hover).
+    static StyleBox Brighter(StyleBox box)
+    {
+        if (box.Duplicate() is not StyleBox copy) return box;
+        switch (copy)
+        {
+            case StyleBoxTexture t: t.ModulateColor = t.ModulateColor * new Color(1.25f, 1.25f, 1.25f, 1f); break;
+            case StyleBoxFlat f: f.BgColor = f.BgColor.Lightened(0.15f); break;
+        }
+        return copy;
     }
 
     // A property of the game's control that isn't public (only read), looked up through its base classes.
@@ -160,12 +175,14 @@ sealed class PageButton
     void Place()
     {
         Button b = _button!;
+        // while the farming page is hidden the button is hidden with it (it is the bar's child): nothing to do
+        if (!_select!.IsVisibleInTree()) return;
         Control? first = null;
         if (_categories != null && GodotObject.IsInstanceValid(_categories))
             foreach (Node n in _categories.GetChildren())
                 if (n is Control c && c.Visible && (first == null || c.GlobalPosition.X < first.GlobalPosition.X)) first = c;
 
-        bool show = first != null && _select!.IsVisibleInTree();
+        bool show = first != null;
         if (b.Visible != show) b.Visible = show;
         if (!show) return;
 
@@ -179,8 +196,6 @@ sealed class PageButton
         if (!_looked) CopyCategoryLook(b);   // the bar may have had no buttons yet when this one was made
         bool open = _isOpen();
         if (b.ButtonPressed != open) b.SetPressedNoSignal(open);
-        string tip = _tooltip();
-        if (b.TooltipText != tip) b.TooltipText = tip;
         if (_pic != null && _pic.Texture == null) _pic.Texture = _icon();
     }
 }

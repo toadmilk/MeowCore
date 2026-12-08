@@ -11,19 +11,19 @@ Astrolabe's UI kit is compiled into MeowCore (see `Kit/`), the way Astrolabe's o
 | File | What it is |
 |---|---|
 | `MeowcoreMod.cs` | The mod itself: the **Meow Core** entry in the game's top bar (a copy of the Guide entry with the game's cat icon) and the **Meow Core menu**: one card per registered feature. |
-| `MeowcoreApi.cs` | What feature mods call: `RegisterFeature`, `ShowMenu` (for a Back button), `CloseMenu`, `CloseAll`, `Log`. |
+| `MeowcoreApi.cs` | What feature mods call: `RegisterFeature`, `ShowMenu`, `CloseMenu`, `CloseAll`, `Log`. |
 | `Kit/` | The [Astrolabe UI kit](https://github.com/Astrolabe-Melvor/loader/tree/main/Kit) by Elocrypt (MIT, see `Kit/LICENSE`), copied unchanged from commit `448b8ec`: `using Astrolabe.UI;` gives `Kit` (theme, `Btn`, `Check`, `Label`, `Box`, ...) and `KitWindow`. To update it, replace those files with a newer copy. `KitWindow.Meow.cs` is ours: the few window extras Meow Core needs (fixed size, placing). |
 | `Ui/Windows.cs` | `IWin`: the kit window, always fitted to its content (no resize grip, no scroll bar). |
 | `Ui/Ui.cs` | `Ui.MakeWindow`, controls (`Btn`, `Check`, `Number`, `Heading`, `Hint`, `Dim`, `Indent`, `Icon`), `StyleToggle` (green-when-on tiles), `LockBadge`, `Toast`. |
 | `Ui/ItemGrid.cs` | `ItemGrid`: the green on/off item tiles with lock badges, built once and then only refreshed or filtered (`SetItems`, `Refresh`, `Filter`, `Dimmed`, `Scrolled(rows)` for long lists). |
 | `RecentEvents.cs` | `RecentEvents.Post(game, title, text, icon, items, more, log)`: an entry in the game's Recent Events list, with item icons, in Meow Core's filter category. |
-| `EventFilter.cs` | Adds the **Meow Core Notifications** row to the game's own Recent Events **Event Filtering** list, under "Item Lost due to Bank Full". |
+| `EventFilter.cs` | Adds the **Meow Core** row to the game's own Recent Events **Event Filtering** list, under "Item Lost due to Bank Full". |
 | `Game/GameSession.cs` | `GameSession.Current`, `Opened` / `Closed` events: Meow Core notices a character opening or closing once and tells every mod. |
-| `Game/GameBank.cs` | The open character's bank: `Quantity`, `IsLocked`, `LockedItems`, `IsFull`, `Snapshot` / `Gained`, and main-thread events `ItemGained`, `LockChanged`, `StacksChanged` (hooked per character, unhooked on close). |
+| `Game/GameBank.cs` | The open character's bank: `Quantity`, `IsLocked`, `LockedItems`, `IsFull`, `Snapshot` / `Gained`, `Lock`, and main-thread events `ItemGained`, `LockChanged`, `StacksChanged` (hooked per character, unhooked on close). |
 | `Game/MainThread.cs` | `MainThread.Post(action)`: hand work from the game's background threads to the main thread (run at Meow Core's next frame). |
 | `Game/ItemText.cs` | Item wording: `Name`, `Count` ("5x Bird Nests"), `List`, `RarestFirst`. |
 | `Game/DropTables.cs` | `DropTables.GetShares(openable)` / `ShareOf`: each reward's chance per open, from the game's own drop table (`OpenableCapability.AlwaysDrops` and `DropTable`). |
-| `Settings.cs` | `CharacterSettings<T>` (per-character JSON in a mod's folder) and `MeowcoreSettings` (Meow Core's own: `mods\MeowCore\settings.json`). |
+| `Settings.cs` | `CharacterSettings<T>` (per-save JSON in a mod's folder, keyed by save ID, with the character name as a fallback) and `MeowcoreSettings` (Meow Core's own: `mods\MeowCore\settings.json`). |
 
 Put anything that more than one mod will use here.
 
@@ -41,8 +41,7 @@ Put anything that more than one mod will use here.
        icon: () => someTexture, open: ShowMyWindow, enabled: () => settings.Enabled);
    // enabled: the menu entry is green while on, grey while off (optional; status: () => "..." adds a dim line)
    ```
-3. Windows: `IWin win = Ui.MakeWindow("My Mod", 0, onClosed: Save);` then fill `win.Body`, add
-   `Ui.Btn("Back", MeowcoreApi.ShowMenu)` to `win.Header`, and in `ShowMyWindow` call `MeowcoreApi.CloseMenu(); win.Open();`.
+3. Windows: `IWin win = Ui.MakeWindow("My Mod", 0, onClosed: Save);` then fill `win.Body`, and in `ShowMyWindow` call `MeowcoreApi.CloseMenu(); win.Open();`.
    The top-bar button closes every window made this way (each runs its `onClosed` once).
 4. Notices: `RecentEvents.Post(game, "My Mod", RecentEvents.Escape(text), icon, items, log: ctx.Log)`; if it returns
    false, fall back to `Ui.Toast(...)`.
