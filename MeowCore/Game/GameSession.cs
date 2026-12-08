@@ -1,12 +1,15 @@
 using System;
 using GamesByMalcs.Melvor2;
+using GamesByMalcs.Melvor2.GameMenus;   // GameView
+using Godot;
 using MelvorModLoader;
 
 namespace Meowcore;
 
 /// <summary>
-/// Which character is open. MeowCore checks twice a second and tells every mod when a character opens or closes,
-/// so feature mods don't each poll for it.
+/// Which character is open. MeowCore tells every mod when a character opens or closes. Nothing is polled: it
+/// looks again only after the game's own signals (the app switching state between main menu and game, the game
+/// screen being added or removed, a save finishing loading).
 /// <code>
 /// GameSession.Opened += game => { load settings, set up };
 /// GameSession.Closed += game => { save under that character, close windows, clean up };
@@ -26,10 +29,48 @@ public static class GameSession
     /// <summary>A character was closed (back to the main menu, or switching): the game that was open.</summary>
     public static event Action<Game>? Closed;
 
-    // Called by MeowCore every 30 frames. Returns true when the open character changed.
-    internal static bool Tick()
+    static volatile bool s_changed = true;   // look again (the first frame: whatever is already open)
+    static bool s_hooked;
+    static Main? s_main;
+    static Game? s_waiting;                  // a game whose save is still loading: its SaveLoaded is hooked
+
+    // Called by MeowCore once: hook the game's signals.
+    internal static void Hook()
     {
+        if (s_hooked) return;
+        s_hooked = true;
+        SceneTree tree = Ui.Tree;
+        tree.NodeAdded += n =>
+        {
+            if (n is GameView) s_changed = true;
+            else if (n is Main main) HookMain(main);
+        };
+        tree.NodeRemoved += n => { if (n is GameView) s_changed = true; };
+        if (GameAccess.FindNode<Main>(tree.Root) is { } existing) HookMain(existing);
+    }
+
+    static void HookMain(Main main)
+    {
+        if (ReferenceEquals(main, s_main)) return;
+        s_main = main;
+        main.StateChanged += (_, _) => s_changed = true;   // main menu <-> game, or a character switch
+        s_changed = true;
+    }
+
+    static void SaveLoadedHandler(object? sender, EventArgs e) => s_changed = true;
+
+    // Called by MeowCore every frame (a flag check unless a signal came). Returns true when the open character changed.
+    internal static bool Update()
+    {
+        if (!s_changed) return false;
+        s_changed = false;
         Game? now = GameAccess.CurrentGame;
+        if (now != null && !now.IsSaveLoaded && !ReferenceEquals(now, s_waiting))
+        {
+            if (s_waiting != null) s_waiting.SaveLoaded -= SaveLoadedHandler;
+            s_waiting = now;
+            now.SaveLoaded += SaveLoadedHandler;   // look again once it has loaded
+        }
         if (now is not { IsSaveLoaded: true }) now = null;
         if (ReferenceEquals(now, Current)) return false;
 

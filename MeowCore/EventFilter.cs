@@ -27,7 +27,7 @@ public static class EventFilter
 
     static Node? s_view;           // the game's EventLogView, found once
     static BaseButton? s_template; // its "Item Lost due to Bank Full" row
-    static int s_misses;           // searches that found nothing (they get rarer)
+    static BaseButton? s_row;      // the row MeowCore added
     static bool s_logged, s_errorLogged;
     static Game? s_migrated;       // the character whose old per-mod setting was carried over
 
@@ -60,7 +60,10 @@ public static class EventFilter
         }
     }
 
-    // Called by MeowCore every 30 frames while a character is open: add the row if missing, keep its tick right.
+    /// <summary>The game's row this copies, or the copy: when one is removed, the row is looked after again.</summary>
+    internal static bool Owns(Node n) => ReferenceEquals(n, s_template) || ReferenceEquals(n, s_row);
+
+    // Called by MeowCore when a character opened or the event log was (re)built: add the row if missing, keep its tick right.
     internal static void Tick(Game game)
     {
         if (MeowcoreApi.EventSources.Count == 0) return;   // no MeowCore mod posts anything
@@ -68,17 +71,14 @@ public static class EventFilter
         {
             Migrate(game);
 
-            // The scene-tree search runs only until the panel is found (then only if it is freed and rebuilt),
-            // and every ~2 s at most while it isn't there.
+            // The scene-tree search runs only until the panel is found (then only if it is freed and rebuilt).
             if (s_template == null || !GodotObject.IsInstanceValid(s_template) || !s_template.IsInsideTree())
             {
                 s_template = null;
-                if (s_view == null || !GodotObject.IsInstanceValid(s_view))
+                if (s_view == null || !GodotObject.IsInstanceValid(s_view) || !s_view.IsInsideTree())
                 {
-                    if (s_misses++ % 4 != 0) return;
                     s_view = GameAccess.FindNode<EventLogView>(Ui.Tree.Root);
                     if (s_view == null) return;
-                    s_misses = 0;
                 }
                 s_template = Template(s_view);
                 if (s_template == null) { s_view = null; return; }
@@ -90,6 +90,7 @@ public static class EventFilter
 
             if (list.GetNodeOrNull(RowName) is BaseButton existing)
             {
+                s_row = existing;
                 if (existing.ButtonPressed != shown) existing.SetPressedNoSignal(shown);   // another character, say
                 return;
             }
@@ -102,6 +103,7 @@ public static class EventFilter
             row.SetPressedNoSignal(shown);
             row.Toggled += on => GameAccess.CurrentGame?.EventLog.ToggleEventFilter(Category, !on);
             list.AddChild(row);
+            s_row = row;
             list.MoveChild(row, Math.Min(template.GetIndex() + 1, list.GetChildCount() - 1));
 
             // rows from the previous version (one per mod), if this panel still has them

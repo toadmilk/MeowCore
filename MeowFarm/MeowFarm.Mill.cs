@@ -52,10 +52,10 @@ public partial class MeowFarm
     PanelContainer? _millPanel;
     bool _millShown, _millLogged;
     PageFinder<GrainMillView>? _millFinder;   // the mill page, when it is opened
+    Follow? _millFollow;                      // keeps the panel next to the mill page
 
     void MillOpened()
     {
-        _millFinder?.Reset();
         _mill = _farming?.GrainMill;
         if (_mill == null) return;
         _millProducedHandler = (_, _) => _millProduced = true;
@@ -69,7 +69,9 @@ public partial class MeowFarm
         // game computes it, and the character only counts as open after), so its Mill Farm harvests were never
         // heard. Treat loading as a harvest: top the stored goods up once from what the night brought in.
         _millHarvested = true;
-        _millFinder ??= new PageFinder<GrainMillView>();
+        _millFinder ??= new PageFinder<GrainMillView>(MillAttach);
+        _millFollow ??= new Follow(MillPlace);
+        _millFinder.Search();   // the mill page may already be there
         _millHarvestHandler = (_, e) =>
         {
             // only crops the mill stores (the Mill Farm's: Wheat, Sugarcane, Corn, Flax)
@@ -94,14 +96,14 @@ public partial class MeowFarm
         _millPanel = null;
         _millView = null;
         _millShown = false;
+        _millFollow?.Clear();
     }
 
-    // Every frame: keep the panel next to the mill page. The automation runs only when the game says something
+    // The automation runs only when the game says something
     // happened (a product finished, a Mill Farm harvest, the mill started or stopped, its product changed) or a
     // setting changed: nothing is polled.
     void MillFrame()
     {
-        MillPanelTick();
         bool produced = _millProduced, harvested = _millHarvested;
         if (!produced && !harvested && !_millCheck) return;
         if (_mill is not { } mill || GameAccess.IsComputingOffline) return;   // flags kept for after offline progress
@@ -210,23 +212,29 @@ public partial class MeowFarm
     // ================= the panel on the mill page =================
     // A top-level child of the game's GrainMillView: shown and hidden with the mill page, outside its layout
     // (nothing is added to the game's containers), and kept just to the right of it.
-    void MillPanelTick()
+    // The mill page was built (NodeAdded, or the search when a character opens): put the panel on it.
+    void MillAttach(GrainMillView view)
     {
         if (_mill == null) return;
+        if (ReferenceEquals(view, _millView) && _millPanel != null && GodotObject.IsInstanceValid(_millPanel)) return;
+        _millView = view;
+        if (_millPanel != null && GodotObject.IsInstanceValid(_millPanel)) _millPanel.QueueFree();
+        _millPanel = new PanelContainer { TopLevel = true, Name = "MeowMillPanel", ThemeTypeVariation = "Card" };
+        Ui.UseKitTheme(_millPanel);
+        _millView.AddChild(_millPanel);
+        _millShown = false;
+        _millFollow!.Clear();
+        _millFollow.Watch(_millView);   // moved, resized, shown or hidden
+        _millPanel.MinimumSizeChanged += _millFollow.Queue;   // its own content grew or shrank
+    }
+
+    // After the mill page moved, changed size, or was shown or hidden: the panel goes right of it.
+    void MillPlace()
+    {
+        if (_mill == null || _millPanel == null || !GodotObject.IsInstanceValid(_millPanel)
+            || _millView == null || !GodotObject.IsInstanceValid(_millView) || !_millView.IsInsideTree()) return;
         try
         {
-            if (_millPanel == null || !GodotObject.IsInstanceValid(_millPanel)
-                || _millView == null || !GodotObject.IsInstanceValid(_millView) || !_millView.IsInsideTree())
-            {
-                _millView = _millFinder?.Next();
-                if (_millView == null) return;
-                if (_millPanel != null && GodotObject.IsInstanceValid(_millPanel)) _millPanel.QueueFree();
-                _millPanel = new PanelContainer { TopLevel = true, Name = "MeowMillPanel", ThemeTypeVariation = "Card" };
-                Ui.UseKitTheme(_millPanel);
-                _millView.AddChild(_millPanel);
-                _millShown = false;
-            }
-
             bool show = _millView.IsVisibleInTree();
             if (_millPanel.Visible != show) _millPanel.Visible = show;
             if (!show) { _millShown = false; return; }

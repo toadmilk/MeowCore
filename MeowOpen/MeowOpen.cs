@@ -36,9 +36,8 @@ public class MeowOpen : IMod
     CharacterSettings<Settings> _store = null!;
     Settings _settings = new();
     Game? _game;
-    int _frame;
 
-    // items to look at (deduplicated), opened in one pass every 6 frames; all on the main thread
+    // items the bank's events flagged (deduplicated), opened in one pass on the next frame; all on the main thread
     readonly HashSet<Item> _pending = new(ReferenceEqualityComparer.Instance);
     bool _gridDirty;
 
@@ -81,7 +80,7 @@ public class MeowOpen : IMod
     // ================= frame loop =================
     void OnFrame()
     {
-        if (++_frame % 6 != 0 || _game == null || GameAccess.IsComputingOffline) return;
+        if (_game == null || GameAccess.IsComputingOffline) return;   // flags kept until offline catch-up ends
         if (_pending.Count > 0) DrainPending();
         if (_gridDirty && _win is { Valid: true, Visible: true }) RebuildGrid();   // a stack was (un)locked
     }

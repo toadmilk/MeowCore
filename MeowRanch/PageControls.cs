@@ -17,7 +17,8 @@ namespace MeowRanch;
 ///
 /// How (game 0.11.8): the page is RanchingActionView; its PetAllButton and NextMaintenanceInLabel properties are
 /// read (only read) to know where those rows are. The switches are top-level children of those two controls:
-/// shown and hidden with them, but outside the game's layout, and moved next to them every frame. Nothing is added
+/// shown and hidden with them, but outside the game's layout, and moved next to them whenever those rows move,
+/// change size, are shown or redraw (no checking every frame). Nothing is added
 /// to the game's containers and none of its controls change.
 /// </summary>
 sealed class PageControls
@@ -41,7 +42,8 @@ sealed class PageControls
     Label? _hint;
     Label? _overview;   // the game's "Land Overview" title
     Button? _open;      // the Meow Ranch button next to it
-    readonly PageFinder<RanchingActionView> _finder = new();   // the ranching page, when it is opened
+    readonly PageFinder<RanchingActionView> _finder;   // the ranching page, when it is opened
+    readonly Follow _follow;                          // keeps the switches lined up with the page
     bool _logged;
 
     public PageControls(Func<MeowRanch.Settings> settings, Action saved, Func<Texture2D?> petIcon, Func<Texture2D?> repairIcon,
@@ -53,27 +55,21 @@ sealed class PageControls
         _petIcon = petIcon;
         _repairIcon = repairIcon;
         _log = log;
+        _finder = new PageFinder<RanchingActionView>(Attach);
+        _follow = new Follow(Place);
     }
 
-    /// <summary>Every frame while a character is open.</summary>
-    public void Tick()
-    {
-        try
-        {
-            if (!Find()) return;
-            Place();
-        }
-        catch (Exception ex)
-        {
-            if (!_logged) { _logged = true; _log($"Ranching page switches failed: {ex.Message}"); }
-        }
-    }
+    /// <summary>A character opened: the ranching page may already be there.</summary>
+    public void Search() => _finder.Search();
+
+    /// <summary>A setting changed in the window: the switches show it.</summary>
+    public void Refresh() => _follow.Queue();
 
     /// <summary>Take the switches away (the character closed).</summary>
     public void Remove()
     {
         Clear();
-        _finder.Reset();
+        _follow.Clear();
     }
 
     void Clear()
@@ -88,20 +84,18 @@ sealed class PageControls
 
     bool Valid(Node? n) => n != null && GodotObject.IsInstanceValid(n) && n.IsInsideTree();
 
-    // Find the ranching page (handed over by NodeAdded, or one search per character) and add the switches.
-    bool Find()
+    // The ranching page was built (handed over by NodeAdded, or the search when a character opens): add the switches.
+    void Attach(RanchingActionView view)
     {
-        if (Valid(_view) && Valid(_pet) && Valid(_repairRow)) return true;
-
-        _view = _finder.Next();
-        if (_view == null) return false;
+        if (ReferenceEquals(view, _view) && Valid(_pet) && Valid(_repairRow)) return;
+        _view = view;
         _petButton = typeof(RanchingActionView).GetProperty("PetAllButton", Hidden)?.GetValue(_view) as Control;
         _timer = typeof(RanchingActionView).GetProperty("NextMaintenanceInLabel", Hidden)?.GetValue(_view) as Control;
         if (_petButton == null || _timer == null)
         {
             if (!_logged) { _logged = true; _log("Ranching page switches: Pet All button or maintenance timer not found (game updated?)."); }
             _view = null;
-            return false;
+            return;
         }
 
         Remove(keepView: true);
@@ -166,7 +160,11 @@ sealed class PageControls
             Ui.UseKitTheme(_open);
             _overview.AddChild(_open);
         }
-        return true;
+        _follow.Clear();
+        _follow.Watch(_petButton);
+        _follow.Watch(_timer, redraws: true);   // its text changes once a second, its size may not
+        if (TitleLabel() is { } title) _follow.Watch(title, redraws: true);
+        _follow.Watch(_overview);
     }
 
     static Label? FindLabel(Node root, string text)
@@ -252,6 +250,16 @@ sealed class PageControls
 
     void Place()
     {
+        try { PlaceNow(); }
+        catch (Exception ex)
+        {
+            if (!_logged) { _logged = true; _log($"Ranching page switches failed: {ex.Message}"); }
+        }
+    }
+
+    void PlaceNow()
+    {
+        if (!Valid(_view) || !Valid(_pet) || !Valid(_repairRow) || _petButton == null || _timer == null) return;
         MeowRanch.Settings s = _settings();
 
         // Meow Ranch button: at the right end of the Land Overview title's row, centred on the title
@@ -262,7 +270,7 @@ sealed class PageControls
             if (shown)
             {
                 Rect2 title = _overview.GetGlobalRect();
-                float right = _overview.GetParentControl() is { } row ? row.GetGlobalRect().End.X : title.End.X;
+                float right = _overview.GetParentControl() is { } titleRow ? titleRow.GetGlobalRect().End.X : title.End.X;
                 Vector2 size = _open.GetCombinedMinimumSize();
                 if (_open.Size != size) _open.Size = size;
                 _open.GlobalPosition = new Vector2(right - size.X, title.Position.Y + (title.Size.Y - size.Y) / 2f);
@@ -271,22 +279,22 @@ sealed class PageControls
 
         // Auto pet: left of Pet All, centred on it
         Button pet = _pet!;
-        bool petShown = _petButton!.IsVisibleInTree();
+        bool petShown = s.ShowPageToggles && _petButton!.IsVisibleInTree();
         if (pet.Visible != petShown) pet.Visible = petShown;
         if (petShown)
         {
-            Rect2 r = _petButton.GetGlobalRect();
+            Rect2 r = _petButton!.GetGlobalRect();
             pet.GlobalPosition = new Vector2(r.Position.X - Gap - Toggle, r.Position.Y + (r.Size.Y - Toggle) / 2f);
             if (pet.ButtonPressed != s.AutoPet) pet.SetPressedNoSignal(s.AutoPet);
         }
 
         // Auto repair + "N%": right after the "Maintenance" title (so it doesn't move when the timer's text changes)
         HBoxContainer row = _repairRow!;
-        bool repairShown = _timer!.IsVisibleInTree();
+        bool repairShown = s.ShowPageToggles && _timer!.IsVisibleInTree();
         if (row.Visible != repairShown) row.Visible = repairShown;
         if (repairShown)
         {
-            Rect2 r = _timer.GetGlobalRect();
+            Rect2 r = _timer!.GetGlobalRect();
             float textLeft = r.Position.X;   // where the timer's text starts
             if (_timer is Label l)
             {

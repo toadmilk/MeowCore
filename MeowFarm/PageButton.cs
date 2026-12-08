@@ -13,7 +13,8 @@ namespace MeowFarm;
 /// How (game 0.11.8): the bar is FarmingCategorySelect, whose CategoryContainer (an HFlowContainer) holds one
 /// FarmingCategoryButton per plot type. The game's Clear() takes every child of that container as a category
 /// button, so nothing may be added to it. The button is a top-level child of FarmingCategorySelect instead
-/// (shown and hidden with the bar, but outside its layout) and is moved next to the first plot type every frame.
+/// (shown and hidden with the bar, but outside its layout) and is moved next to the first plot type whenever the
+/// bar or its buttons move, change size or are shown (no checking every frame).
 /// Nothing in the game's own controls changes.
 /// </summary>
 sealed class PageButton
@@ -31,7 +32,8 @@ sealed class PageButton
     Control? _categories;
     Button? _button;
     TextureRect? _pic;
-    readonly PageFinder<FarmingCategorySelect> _finder = new();   // the plot type bar, when the farming page opens
+    readonly PageFinder<FarmingCategorySelect> _finder;   // the plot type bar, when the farming page opens
+    readonly Follow _follow;                             // keeps the button next to the first plot type
     bool _logged;
     bool _looked;   // the plot type buttons' look has been copied onto the button
 
@@ -41,21 +43,15 @@ sealed class PageButton
         _isOpen = on;
         _open = open;
         _log = log;
+        _finder = new PageFinder<FarmingCategorySelect>(Attach);
+        _follow = new Follow(Place);
     }
 
-    /// <summary>Every frame while a character is open.</summary>
-    public void Tick()
-    {
-        try
-        {
-            if (!Find()) return;
-            Place();
-        }
-        catch (Exception ex)
-        {
-            if (!_logged) { _logged = true; _log($"Farming page button failed: {ex.Message}"); }
-        }
-    }
+    /// <summary>A character opened: the farming page may already be there.</summary>
+    public void Search() => _finder.Search();
+
+    /// <summary>The Meow Farm window opened or closed: the button's green follows it.</summary>
+    public void Refresh() => _follow.Queue();
 
     /// <summary>Take the button away (the character closed).</summary>
     public void Remove()
@@ -65,24 +61,20 @@ sealed class PageButton
         _pic = null;
         _select = null;
         _categories = null;
-        _finder.Reset();
+        _follow.Clear();
     }
 
-    // Find the plot type bar (handed over by NodeAdded, or one search per character) and put the button on it.
-    bool Find()
+    // The plot type bar was built (handed over by NodeAdded, or the search when a character opens): put the button on it.
+    void Attach(FarmingCategorySelect select)
     {
-        if (_select != null && GodotObject.IsInstanceValid(_select) && _select.IsInsideTree()
-            && _button != null && GodotObject.IsInstanceValid(_button) && _button.GetParent() == _select)
-            return true;
-
-        _select = _finder.Next();
-        if (_select == null) return false;
+        if (ReferenceEquals(select, _select) && _button != null && GodotObject.IsInstanceValid(_button)) return;
+        _select = select;
         _categories = _select.GetNodeOrNull<Control>(ContainerPath);
         if (_categories == null)
         {
             if (!_logged) { _logged = true; _log($"Farming page button: no {ContainerPath} in the plot type bar (game updated?)."); }
             _select = null;
-            return false;
+            return;
         }
 
         if (_button != null && GodotObject.IsInstanceValid(_button)) _button.QueueFree();
@@ -105,7 +97,9 @@ sealed class PageButton
             _button.SetPressedNoSignal(_isOpen());   // green only while the window is open
         };
         _select.AddChild(_button);
-        return true;
+        _follow.Clear();
+        _follow.Watch(_select);
+        _follow.Watch(_categories);   // and its plot type buttons, laid out again
     }
 
     // The plot type buttons' own look: their normal box, and their selected (dark green) box for while the window
@@ -159,9 +153,19 @@ sealed class PageButton
     // Left of the leftmost plot type button, centred on it; hidden while there are none.
     void Place()
     {
-        Button b = _button!;
+        try { PlaceNow(); }
+        catch (Exception ex)
+        {
+            if (!_logged) { _logged = true; _log($"Farming page button failed: {ex.Message}"); }
+        }
+    }
+
+    void PlaceNow()
+    {
+        if (_button == null || !GodotObject.IsInstanceValid(_button) || _select == null || !GodotObject.IsInstanceValid(_select)) return;
+        Button b = _button;
         // while the farming page is hidden the button is hidden with it (it is the bar's child): nothing to do
-        if (!_select!.IsVisibleInTree()) return;
+        if (!_select.IsVisibleInTree()) return;
         Control? first = null;
         if (_categories != null && GodotObject.IsInstanceValid(_categories))
             foreach (Node n in _categories.GetChildren())

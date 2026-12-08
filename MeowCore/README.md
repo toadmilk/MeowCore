@@ -42,7 +42,7 @@ Settings are kept per save.
 - `GameSession.Opened` / `Closed`: load and save your settings here.
 - `GameBank.ItemGained`, `LockChanged`, `StacksChanged`.
 
-These events run on the main thread. Meow Core unhooks the game when a character closes.
+These events run on the main thread. Meow Core unhooks the game when a character closes. Act only on game events like these: no timers or per-frame checks.
 
 **6. Notices.** `RecentEvents.Post(game, "My Mod", RecentEvents.Escape(text), icon, items, log: ctx.Log)` adds an
 entry to the game's Recent Events. If it returns false, use `Ui.Toast(...)` instead.
@@ -59,7 +59,10 @@ entry to the game's Recent Events. If it returns false, use `Ui.Toast(...)` inst
 - `CheckBoxes`: a list of settings checkboxes (`Add`, `Refresh`).
 - `ItemGrid`: on/off item tiles with lock badges, plus filtering and scrolling.
 - `PriorityIcons`: a priority list of icon tiles. Drag to reorder, click to switch one off.
-- `PageFinder<T>`: gets one of the game's pages as soon as it opens, without searching every frame.
+- `DragReorder`: drag panels or rows by a handle to reorder them.
+- `PriorityRow.Make`: the row above a priority list: on/off checkbox, sort dropdown and Reset.
+- `PageFinder<T>`: hands you one of the game's pages when the game builds it (call `Search()` when a character opens).
+- `Follow`: keeps a control of yours lined up with one of the game's, re-placing it only when that one moves, resizes, shows or redraws.
 
 **The game:** in `Game/`
 - `GameSession.Current`: the open character.

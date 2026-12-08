@@ -1,6 +1,8 @@
 # Meow Core mods for Melvor Idle 2
 
-Quality-of-life mods for Melvor Idle 2.
+Quality-of-life automation for Melvor Idle 2 that takes care of the tedious mechanics so you don't have to.
+
+Each mod is separate and highly customisable, so you can automate as much or as little as you like.
 
 - **Meow Core** (`MeowCore/`): the shared base. Adds a Meow Core entry to the top bar and a menu listing the
   installed Meow Core mods. Other mods build on it. Details: [MeowCore/README.md](MeowCore/README.md).
@@ -13,15 +15,12 @@ Quality-of-life mods for Melvor Idle 2.
 ![Meow Sell](docs/meow-sell.png)
 
 
-- **Meow Farm** (`MeowFarm/`): picks each farming plot's seed (custom order, fewest crops in bank, or easiest Mastery Guild task first) and compost
-  by a priority you set; the game's own farming automations still incur the Wine cost.
-  Also switches the game's Auto Plant / Harvest / Water / Compost for a whole plot type at once, shows each plot
-  type's estimated Wine per day, and can keep Wine topped up from the shop. Keeps the farming toolbelt's Potion and Utility slots filled by a priority (custom order, crops, seeds saved, pest or disease protection). Locks the seeds, compost, toolbelt items and Wine it uses in the bank so they aren't sold. Posts a Recent Events notice if it can't buy enough Wine or a plot type runs out of seeds to plant. It never plants, harvests or composts
-  itself. On the mill page it can keep the mill running, top up its stored
-  goods after each Mill Farm harvest, and switch product by priority.
+- **Meow Farm** (`MeowFarm/`): picks seeds, compost and toolbelt items for you by priority, and switches the game's
+  farming automations per plot type. Also keeps Wine stocked, locks the items it uses and runs the Grain Mill.
+  It never plants, harvests or composts itself.
 ![Meow Farm](docs/meow-farm.png)
 - **Meow Ranch** (`MeowRanch/`): keeps your enclosures in good repair and your animals happy. Repairs enclosures
-  you can afford once maintenance drops below a % you pick (75% by default, which is the recommended level), and pets animals that want it. Can keep the ranching toolbelt's Potion and Utility slots filled by a priority (custom order, doubling, food saved, maintenance or happiness). A Meow Ranch button on the ranching page opens it.
+  you can afford once maintenance drops below a % you pick (75% by default, which is the recommended level), and pets animals that want it. Rebuys animals into each enclosure by priority (custom order, XP, GP, fewest in bank or Fertiliser), feeds treats only while you have plenty, and keeps the ranching toolbelt filled.
 
 ## Requirements
 

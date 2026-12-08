@@ -216,13 +216,18 @@ public sealed class ToolbeltLists
     // ---------- the panel ----------
     /// <summary>A "Toolbelt" panel: each list with its switch, priority, Reset button and icons, then a note.
     /// <paramref name="saved"/> runs after every change; <paramref name="redraw"/> after a Reset.</summary>
-    public Control Panel(Action saved, Action redraw, int columns, int tileSize)
+    /// <param name="boxed">In a panel of its own (false: just the rows, for a window that has nothing else boxed).</param>
+    public Control Panel(Action saved, Action redraw, int columns, int tileSize, bool boxed = true)
     {
         ToolbeltSettings s = S;
-        var panel = new PanelContainer();
         var box = new VBoxContainer();
         box.AddThemeConstantOverride("separation", 6);
-        panel.AddChild(Ui.Indent(box, 8, 6, 8, 8));
+        Control panel = box;
+        if (boxed)
+        {
+            panel = new PanelContainer();
+            panel.AddChild(Ui.Indent(box, 8, 6, 8, 8));
+        }
 
         var title = new HBoxContainer();
         title.AddThemeConstantOverride("separation", Ui.IconGap);
@@ -247,18 +252,9 @@ public sealed class ToolbeltLists
         List<string> order, List<string> disabled, List<Item> items, Action reset, Action saved, Action redraw, int columns, int tileSize)
     {
         if (items.Count == 0) return;
-        var row = new HBoxContainer();
-        row.AddThemeConstantOverride("separation", 8);
-        box.AddChild(row);
-        BaseButton check = Ui.Check(def.Name, on, v => { setOn(v); saved(); });
-        check.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
-        row.AddChild(check);
-        var pick = new OptionButton();
-        foreach (Sort p in def.Sorts) pick.AddItem(p.Label);
-        pick.Selected = Math.Max(0, Array.FindIndex(def.Sorts, p => p.Id == priority));
-        pick.ItemSelected += i => { setPriority(def.Sorts[(int)i].Id); saved(); };
-        row.AddChild(pick);
-        row.AddChild(Ui.Btn("Reset", () => { reset(); saved(); redraw(); }));
+        box.AddChild(PriorityRow.Make(def.Name, on, setOn,
+            def.Sorts.Select(p => p.Label).ToList(), Array.FindIndex(def.Sorts, p => p.Id == priority),
+            i => setPriority(def.Sorts[i].Id), reset, saved, redraw));
 
         var byId = items.ToDictionary(i => i.Id);
         box.AddChild(new PriorityIcons(order, disabled, id =>

@@ -2,6 +2,8 @@ using System;
 using System.Linq;
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.CustomControls;   // BaseButtonContainer, PanelButtonContainer: the top-bar entries
+using GamesByMalcs.Melvor2.EventLog;         // EventLogView
+using GamesByMalcs.Melvor2.GameMenus;        // GameView
 using Godot;
 using MelvorModLoader;
 
@@ -16,7 +18,10 @@ public class MeowcoreMod : IMod
 {
     ModContext _ctx = null!;
     Game? _game;
-    int _frame, _misses;
+    // The top-bar entry and the Recent Events filter row are looked after only when something happened: a
+    // character opened or closed, the game screen or the event log was added, one of them was removed, the copied
+    // entry redrew (a script may have changed its text) or the Guide entry changed size. Nothing runs on a timer.
+    volatile bool _upkeep = true;
     bool _placedLogged;
 
     Control? _button;   // the clickable part of the top-bar entry
@@ -28,7 +33,19 @@ public class MeowcoreMod : IMod
         _ctx = ctx;
         MeowcoreApi.Started(this);
         ctx.Frame += OnFrame;
+        GameSession.Hook();
+        ctx.Tree.NodeAdded += n =>
+        {
+            if (n is GameView view) { view.Ready += () => _upkeep = true; _upkeep = true; }   // look once it is built
+            else if (n is EventLogView) _upkeep = true;
+        };
+        ctx.Tree.NodeRemoved += n =>
+        {
+            if (ReferenceEquals(n, _button) || ReferenceEquals(n, _keep?.Copy) || EventFilter.Owns(n)) _upkeep = true;
+        };
     }
+
+    void Upkeep() => _upkeep = true;
 
     internal void Log(string message) => _ctx.Log(message);
 
@@ -36,13 +53,14 @@ public class MeowcoreMod : IMod
     void OnFrame()
     {
         MainThread.Drain();                        // work handed over from the game's background threads
-        if (++_frame % 30 != 0) return;
-
-        if (GameSession.Tick())                    // a character opened or closed (mods were told)
+        if (GameSession.Update())                  // a character opened or closed (mods were told)
         {
             _game = GameSession.Current;
             if (_game == null) MeowcoreApi.CloseAll();   // back to the main menu
+            _upkeep = true;
         }
+        if (!_upkeep) return;
+        _upkeep = false;
 
         if (_fallbackLayer != null && GodotObject.IsInstanceValid(_fallbackLayer))
             _fallbackLayer.Visible = _game != null;
@@ -202,7 +220,7 @@ public class MeowcoreMod : IMod
             return;
         }
 
-        if (++_misses < 10) return;   // the UI may still be building; retry for ~5 s
+        // the game screen is built (this runs again on its Ready) and has no Guide entry: float the button
         if (_fallbackLayer == null || !GodotObject.IsInstanceValid(_fallbackLayer))
         {
             _fallbackLayer = new CanvasLayer { Layer = 105 };
@@ -328,7 +346,7 @@ public class MeowcoreMod : IMod
         }
     }
 
-    // ---- keeping the copy's text and icon, and a one-time layout report ----
+    // ---- keeping the copy's text and icon ----
     // A script inside the copy (a translated label, say) may put "Guide" or the book back once it is in the tree.
     sealed class KeepState
     {
@@ -336,11 +354,11 @@ public class MeowcoreMod : IMod
         public Label? Label;
         public TextureRect? Icon;
         public Texture2D? IconTexture;
-        public int Ticks;
+        public bool Hooked;
     }
     KeepState? _keep;
 
-    // Every 30 frames: two property reads (and a fix-up if a script changed them); the report once, on the 3rd.
+    // After the copy's label or icon redrew (a script may have changed it): two property reads, and a fix-up.
     void KeepEntry()
     {
         KeepState? k = _keep;
@@ -349,57 +367,12 @@ public class MeowcoreMod : IMod
         if (k.Label != null && GodotObject.IsInstanceValid(k.Label) && k.Label.Text != "Meow Core") k.Label.Text = "Meow Core";
         if (k.Icon != null && k.IconTexture != null && GodotObject.IsInstanceValid(k.Icon) && k.Icon.Texture != k.IconTexture) k.Icon.Texture = k.IconTexture;
 
-        if (++k.Ticks != 3) return;
-        try
+        if (!k.Hooked)
         {
-            var sb = new System.Text.StringBuilder("Top-bar layout (once):\n");
-            if (k.Guide != null && GodotObject.IsInstanceValid(k.Guide))
-            {
-                if (k.Guide.GetParent() is Control row)
-                {
-                    sb.Append($"row {Describe(row)}\n");
-                    foreach (Node c in row.GetChildren()) sb.Append($"  child {Describe(c)}\n");
-                }
-                sb.Append("Guide entry:\n");
-                Dump(k.Guide, 1, sb);
-            }
-            sb.Append("MeowCore entry:\n");
-            Dump(k.Copy, 1, sb);
-            Log(sb.ToString().TrimEnd());
+            k.Hooked = true;
+            if (k.Label != null) k.Label.Draw += Upkeep;
+            if (k.Icon != null) k.Icon.Draw += Upkeep;
         }
-        catch (Exception ex) { Log($"Layout report failed: {ex.Message}"); }
-    }
-
-    static void Dump(Node n, int depth, System.Text.StringBuilder sb)
-    {
-        if (depth > 5) return;
-        sb.Append(' ', depth * 2).Append(Describe(n)).Append('\n');
-        foreach (Node c in n.GetChildren()) Dump(c, depth + 1, sb);
-    }
-
-    static string Describe(Node n)
-    {
-        var sb = new System.Text.StringBuilder();
-        sb.Append($"{n.Name} [{n.GetType().Name}/{n.GetClass()}]");
-        if (n is Control c)
-        {
-            sb.Append($" pos {c.GlobalPosition.X:0},{c.GlobalPosition.Y:0} size {c.Size.X:0}x{c.Size.Y:0}");
-            if (c.CustomMinimumSize != Vector2.Zero) sb.Append($" min {c.CustomMinimumSize.X:0}x{c.CustomMinimumSize.Y:0}");
-            sb.Append($" flags h{(int)c.SizeFlagsHorizontal} v{(int)c.SizeFlagsVertical}");
-            if (!c.Visible) sb.Append(" hidden");
-            if (!string.IsNullOrEmpty(c.ThemeTypeVariation)) sb.Append($" variation {c.ThemeTypeVariation}");
-            foreach (string st in new[] { "panel", "normal", "hover", "pressed" })
-                if (c.HasThemeStyleboxOverride(st)) sb.Append($" style:{st}={c.GetThemeStylebox(st)?.GetType().Name}");
-        }
-        if (n is PanelButtonContainer pb)
-        {
-            // NormalStyle is not public: read it by reflection, for the report only
-            object? tile = typeof(PanelButtonContainer).GetProperty("NormalStyle", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)?.GetValue(pb);
-            sb.Append($" tile {tile?.GetType().Name ?? "none"} flat {pb.Flat}");
-        }
-        if (n is TextureRect t) sb.Append($" texture {t.Texture?.ResourcePath ?? "none"} expand {t.ExpandMode} stretch {t.StretchMode}");
-        if (n is Label l) sb.Append($" text '{l.Text}'");
-        return sb.ToString();
     }
 
     // ---- lining the copy up with the Guide entry ----
@@ -408,27 +381,27 @@ public class MeowcoreMod : IMod
         public Control? Guide, Holder, Copy;
         public Label? GuideLabel, CopyLabel;
         public TextureRect? GuideIcon, CopyIcon;
-        public Vector2 LastGuideSize = new(-1, -1);
-        public int Passes;
-        public bool Logged;
+        public bool Hooked;
     }
     EntryAlignment? _align;
 
-    // Every 30 frames, a handful of property reads; it changes something only when the Guide's size changed
-    // (window resized) or the copy is not lined up yet. The copy gets the Guide's size, its icon the Guide
-    // icon's size, and it is moved so its label sits exactly level with the Guide's label.
+    // After the Guide entry, the copy or their labels moved or changed size (window resized, layout settling): the copy gets
+    // the Guide's size, its icon the Guide icon's size, and it is moved so its label sits level with the Guide's.
     void AlignEntry()
     {
         EntryAlignment? a = _align;
         if (a?.Guide == null || a.Holder == null || a.Copy == null) return;
         if (!GodotObject.IsInstanceValid(a.Guide) || !GodotObject.IsInstanceValid(a.Copy) || !a.Copy.IsInsideTree()) { _align = null; return; }
 
+        if (!a.Hooked)
+        {
+            a.Hooked = true;
+            a.Guide.ItemRectChanged += Upkeep;
+            a.Copy.ItemRectChanged += Upkeep;
+            if (a.GuideLabel != null) a.GuideLabel.ItemRectChanged += Upkeep;
+            if (a.CopyLabel != null) a.CopyLabel.ItemRectChanged += Upkeep;
+        }
         Vector2 size = a.Guide.Size;
-        bool sizeChanged = size != a.LastGuideSize;
-        if (!sizeChanged && a.Passes >= 3) return;   // lined up, and nothing moved since
-        a.LastGuideSize = size;
-        if (sizeChanged) a.Passes = 0;
-        a.Passes++;
 
         a.Holder.CustomMinimumSize = size;
         a.Copy.Size = size;
@@ -440,14 +413,6 @@ public class MeowcoreMod : IMod
         {
             dy = a.GuideLabel.GlobalPosition.Y - a.CopyLabel.GlobalPosition.Y;
             if (Math.Abs(dy) > 0.5f) a.Copy.Position += new Vector2(0, dy);
-        }
-
-        if (!a.Logged && a.Passes >= 2)
-        {
-            a.Logged = true;
-            string R(Control? c) => c == null ? "none" : $"{c.GetGlobalRect()}";
-            Log($"MeowCore entry lined up with Guide (moved {a.Copy.Position.Y:0.#} px down). Guide {R(a.Guide)} icon {R(a.GuideIcon)} label {R(a.GuideLabel)}; " +
-                $"MeowCore {R(a.Copy)} icon {R(a.CopyIcon)} label {R(a.CopyLabel)}");
         }
     }
 

@@ -43,7 +43,6 @@ public class MeowSell : IMod
     CharacterSettings<Settings> _store = null!;
     Settings _settings = new();
     Game? _game;
-    int _frame;
 
     readonly HashSet<Item> _pending = new(ReferenceEqualityComparer.Instance);
     HashSet<string> _selected = new();
@@ -92,9 +91,7 @@ public class MeowSell : IMod
     // ================= frame loop =================
     void OnFrame()
     {
-        if (_game == null) return;
-        _frame++;
-        if (_frame % 6 != 0 || GameAccess.IsComputingOffline) return;
+        if (_game == null || GameAccess.IsComputingOffline) return;   // only acts on what the bank's events flagged
         if (_pending.Count > 0 && !Paused) DrainPending();
         if (_gridDirty && _win is { Valid: true, Visible: true }) RefreshGrid();
     }

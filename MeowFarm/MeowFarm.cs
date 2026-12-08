@@ -38,7 +38,8 @@ public partial class MeowFarm : IMod
         public bool ShowNotifications { get; set; } = true;                          // the Recent Events notices
         public bool AutoBuyWine { get; set; } = true; 
         public int WineKeep { get; set; } = 100;                                     // buy Wine when the bank has fewer than this
-        public long WineMinGold { get; set; } = 100_000;                                     // never let buying Wine take gold below this
+        public long WineMinGold { get; set; } = 100_000;
+        public int GoldDefaults { get; set; } = 0;   // 1: the old 1,000,000 GP floor default was moved to 100,000                                     // never let buying Wine take gold below this
         public Dictionary<string, CategorySettings> Farming { get; set; } = new();   // by farming category id
         public List<string> IgnoredPlots { get; set; } = new();                      // farming plot ids
         public MillSettings Mill { get; set; } = new();                              // the grain mill (MeowFarm.Mill.cs)
@@ -118,6 +119,11 @@ public partial class MeowFarm : IMod
     {
         _game = game;
         _settings = _store.Load(game);
+        if (_settings.GoldDefaults < 1)
+        {
+            if (_settings.WineMinGold == 1_000_000) _settings.WineMinGold = 100_000;   // the old default, never changed
+            _settings.GoldDefaults = 1;
+        }
         _farming = game.Entities.GetAllObjects().OfType<FarmingEntity>().FirstOrDefault();
         if (_farming == null) _ctx.Log("Farming not found (game updated?).");
         _icon = Ui.LoadTexture(_farming?.IconPath);
@@ -126,6 +132,7 @@ public partial class MeowFarm : IMod
         ToolbeltOpened();
         Watch();
         MillOpened();
+        _page?.Search();   // the farming page may already be there
     }
 
     void OnCharacterClosed(Game game)
@@ -143,7 +150,6 @@ public partial class MeowFarm : IMod
     // ================= frame loop =================
     void OnFrame()
     {
-        if (_game != null) _page?.Tick();   // the Meow Farm button on the farming page
         if (_game != null) MillFrame();      // the grain mill panel and automation
         if (_game == null || !_settings.Enabled || GameAccess.IsComputingOffline || _watched is not { } farm) return;   // flags kept for later
         if (_checkWine)
@@ -581,11 +587,12 @@ public partial class MeowFarm : IMod
         BuildPanels();
         MeowcoreApi.CloseMenu();
         _win!.Open();
+        _page?.Refresh();   // the page button turns green
     }
 
     void BuildWindow()
     {
-        IWin win = Ui.MakeWindow(Title, 0, SaveSettings);   // width follows the panels
+        IWin win = Ui.MakeWindow(Title, 0, () => { SaveSettings(); _page?.Refresh(); });   // width follows the panels
         win.SetIcon(_icon);
         _win = win;
         VBoxContainer body = win.Body;
@@ -700,9 +707,13 @@ public partial class MeowFarm : IMod
         seeds.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
         seedRow.AddChild(seeds);
         var priority = new OptionButton { TooltipText = "Custom order: plots get the first seed you can plant.\nFewest crops in bank: plots get the seed whose crop (what you harvest, not the seed) you have the fewest of, counting the grain mill's stored goods too.\nMastery tasks: easiest unfinished Mastery Guild task first, then the one closest to done." };
-        foreach (var (_, label) in Priorities) priority.AddItem(label);
-        priority.Selected = Math.Max(0, Array.FindIndex(Priorities, p => p.id == s.Priority));
-        priority.ItemSelected += i => { s.Priority = Priorities[(int)i].id; SaveSettings(); };
+        // "Mastery tasks" only where a Mastery Guild task wants one of this plot type's crops (or it is the choice already)
+        var tasks = MasteryTasks();
+        bool hasTasks = cat.Recipes.Any(tasks.ContainsKey);
+        var sorts = Priorities.Where(p => p.id != PriorityMastery || hasTasks || s.Priority == PriorityMastery).ToList();
+        foreach (var (_, label) in sorts) priority.AddItem(label);
+        priority.Selected = Math.Max(0, sorts.FindIndex(p => p.id == s.Priority));
+        priority.ItemSelected += i => { s.Priority = sorts[(int)i].id; SaveSettings(); };
         seedRow.AddChild(priority);
         seedRow.AddChild(ResetButton("Back to highest level first", () => s.Order = DefaultOrder(cat).Select(r => r.Id).ToList()));
 

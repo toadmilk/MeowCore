@@ -56,6 +56,34 @@ abstract class WinBase : IWin
     public abstract void SetIcon(Texture2D? icon);
     protected abstract void Show();
     protected abstract void Hide();
+    protected abstract Control Root { get; }
+
+    Action? _stopSettling;
+
+    // The kit sizes a window a moment after it opens, and again when its content changes: place it again each time
+    // it changes size (its Resized signal), until the player grabs it or it closes. No timers.
+    protected void SettleWith(Action place)
+    {
+        StopSettling();
+        Control root = Root;
+        Action resized = () => { if (Valid && Visible) place(); };
+        Control.GuiInputEventHandler input = e => { if (e is InputEventMouseButton { Pressed: true }) StopSettling(); };
+        root.Resized += resized;
+        root.GuiInput += input;
+        _stopSettling = () =>
+        {
+            if (!GodotObject.IsInstanceValid(root)) return;
+            root.Resized -= resized;
+            root.GuiInput -= input;
+        };
+        Callable.From(() => { if (Valid && Visible) place(); }).CallDeferred();
+    }
+
+    void StopSettling()
+    {
+        _stopSettling?.Invoke();
+        _stopSettling = null;
+    }
 
     public void Open()
     {
@@ -64,13 +92,7 @@ abstract class WinBase : IWin
         _open = true;
         Show();
         Fit();
-        if (anchor is Vector2 at)
-        {
-            // after the window has its final size and the kit has placed it (both happen a moment later)
-            Callable.From(() => { if (Visible) PlaceAt(at); }).CallDeferred();
-            foreach (double delay in new[] { 0.12, 0.3 })
-                Ui.Tree.CreateTimer(delay).Timeout += () => { if (Valid && Visible) PlaceAt(at); };
-        }
+        if (anchor is Vector2 at) SettleWith(() => PlaceAt(at));   // once the window has its final size
     }
 
     public void Close()
@@ -84,6 +106,7 @@ abstract class WinBase : IWin
     {
         if (!_open) return;
         _open = false;
+        StopSettling();
         try { _onClosed?.Invoke(); }
         catch (Exception ex) { MeowcoreApi.Log($"A window's close handler failed: {ex.GetBaseException().Message}"); }
     }
@@ -109,15 +132,14 @@ sealed class KitWin : WinBase
     public override HBoxContainer Header => _w.HeaderExtras;
     public override bool Visible => _w.Visible;
     public override bool Valid => GodotObject.IsInstanceValid(_w.Root);
+    protected override Control Root => _w.Root;
 
     protected override void Show()
     {
         _w.Open();
         if (!_recenter) return;
         _recenter = false;
-        // once the window has its final size (the kit sizes and places it a moment after opening)
-        foreach (double delay in new[] { 0.12, 0.3 })
-            Ui.Tree.CreateTimer(delay).Timeout += () => { if (Valid && Visible) _w.MeowCenter(); };
+        SettleWith(_w.MeowCenter);   // once the window has its final size (the kit sizes it a moment after opening)
     }
 
     protected override void Hide() => _w.Close();
