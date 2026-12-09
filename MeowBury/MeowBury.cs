@@ -218,7 +218,7 @@ public class MeowBury : IMod
         top.AddChild(keepRow);
 
         // the grid sits straight in the body: no scrolling, the window fits it
-        _grid = new ItemGrid(GridColumns, IsSelected, OnTileToggled);
+        _grid = new ItemGrid(GridColumns, IsSelected, OnTileToggled, tooltip: TileTooltip);
         _gridGame = null;
         body.AddChild(_grid.Root);
 
@@ -231,6 +231,14 @@ public class MeowBury : IMod
         note.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         note.HorizontalAlignment = HorizontalAlignment.Right;
         actions.AddChild(note);
+    }
+
+    // A tile's tooltip: the item and how many are in the bank, like Meow Open's tiles.
+    static string TileTooltip(Item item)
+    {
+        string text = ItemText.Tooltip(item);
+        if (GameBank.IsLocked(item)) text += "\nLocked: not buried";
+        return text;
     }
 
     // The "Auto bury" switch. Off: nothing is buried and the grid is dimmed. On again: bury what is waiting.

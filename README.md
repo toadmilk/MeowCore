@@ -23,6 +23,8 @@ They take away the tedium, never the challenge. They only do what you could do b
 
 `MeowBury/`: Buries bones and other buryable items automatically as they reach the bank, for Prayer Points, using the game's own Bury action. Pick items in its window; locked items can't be added or buried; keeps one of each by default.
 
+<img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meow-bury.png" alt="Meow Bury" width="566">
+
 ### Meow Farm
 
 `MeowFarm/`: Picks seeds, compost and toolbelt items for you by priority, and switches the game's farming automations per plot type. Seeds are only picked for plots with the game's Auto Plant on, and compost for plots with Auto Compost on. Also keeps Wine stocked, locks the items it uses and runs the Grain Mill. It never plants, harvests or composts itself.
