@@ -36,8 +36,8 @@ public partial class MeowFarm : IMod
     {
         public bool Enabled { get; set; } = false;                                   // master switch: off = nothing is changed
         public bool ShowNotifications { get; set; } = true;                          // the Recent Events notices
-        public bool AutoBuyWine { get; set; } = true; 
-        public int WineKeep { get; set; } = 100;                                     // buy Wine when the bank has fewer than this
+        public bool AutoBuyWine { get; set; } = false; 
+        public int WineKeep { get; set; } = 1000;                                    // buy Wine when the bank has fewer than this
         public long WineMinGold { get; set; } = 100_000;
         public int GoldDefaults { get; set; } = 0;   // 1: the old 1,000,000 GP floor default was moved to 100,000                                     // never let buying Wine take gold below this
         public Dictionary<string, CategorySettings> Farming { get; set; } = new();   // by farming category id

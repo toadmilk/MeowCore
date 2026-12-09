@@ -366,7 +366,7 @@ public partial class MeowRanch
         _minGold.ValueChanged += v => { _settings.MinGold = Math.Max(0, (long)v); SaveSettings(); };
         floor.AddChild(_minGold);
         buyRow.AddChild(floor);
-        animals.AddChild(Ui.Hint("Fills the whole enclosure when one dies.", 400));
+        animals.AddChild(Ui.Hint("Fills the whole enclosure when one dies. Gets expensive quickly.", 400));
     }
 
     // The enclosure cards, across the window under Animals and Treats.

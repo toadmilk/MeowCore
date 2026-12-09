@@ -264,7 +264,7 @@ public class MeowSell : IMod
             .OrderByDescending(e => e.currency.DisplayPriority)
             .ToList();
         string money = string.Join(", ", earned.Select(e =>
-            $"{RecentEvents.Icon(e.currency.Icon)}[b]{e.amount:N0}[/b] {RecentEvents.Escape(e.currency.DisplayNameShort?.Text ?? "")}".TrimEnd()));
+            $"{RecentEvents.Icon(e.currency.Icon)}[b]{e.amount:N0}[/b]\u00A0{RecentEvents.Escape(e.currency.DisplayNameShort?.Text ?? "")}".TrimEnd()));
         string plainMoney = string.Join(", ", earned.Select(e => $"{e.amount:N0} {e.currency.DisplayNameShort?.Text}".TrimEnd()));
 
         string head, plain;

@@ -34,7 +34,7 @@ public partial class MeowRanch : IMod
         public int RepairBelow { get; set; } = 75;   // repair once an enclosure's maintenance drops below this %
         public bool AutoPet { get; set; } = true;
         public ToolbeltSettings Toolbelt { get; set; } = new();   // ranching's toolbelt potion and utility slots
-        public bool AutoBuy { get; set; } = true;             // buying animals (each land has its own Buy too)
+        public bool AutoBuy { get; set; } = false;            // buying animals (each land has its own Buy too)
         public Dictionary<string, LandSettings> Lands { get; set; } = new();   // buying animals, by land
         public List<string> LandOrder { get; set; } = new();  // the enclosures' order in the window (and for buying)
         public long MinGold { get; set; } = 100_000;          // buying animals never takes gold below this

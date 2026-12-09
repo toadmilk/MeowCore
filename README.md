@@ -1,5 +1,7 @@
 # Meow Core mods for Melvor Idle 2
 
+<img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/header.png" alt="Meow Core" width="900">
+
 ![Tested on Melvor Idle 2 v0.11.8](https://img.shields.io/badge/tested%20on%20Melvor%20Idle%202-v0.11.8-6b4f2a)
 [![Nexus Mods](https://img.shields.io/badge/Nexus%20Mods-download-d98f40)](https://www.nexusmods.com/melvoridle2/mods/107)
 
@@ -9,41 +11,43 @@ Sick of opening and selling bird nests? Over pressing the repair enclosure butto
 
 They take away the tedium, never the challenge. They only do what you could do by hand, through the game's own buttons and rules, so you get no advantage. For example, Meow Farm only picks seeds and compost for plots where you've turned on the game's own Auto Plant and Auto Compost, and skips seeds you haven't unlocked automation for. They're designed to improve the vanilla Melvor Idle 2 experience, not take away from it.
 
+<img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/thumbnail.png" alt="Let the cat do the chores." width="600">
+
 ### Meow Core
 
-`MeowCore/`: The shared base. Adds a Meow Core entry to the top bar and a menu listing the installed Meow Core mods (also opened with **F2**, changeable in the loader's F1 menu). Other mods build on it. Details: [MeowCore/README.md](MeowCore/README.md).
+`MeowCore/`: The shared base. Adds a Meow Core entry to the top bar and a menu listing the installed Meow Core mods (also opened with **F2**, changeable in the loader's F1 menu). Other mods build on it. Details: [MeowCore/README.md](https://github.com/toadmilk/MeowCore/blob/main/MeowCore/README.md).
 
-<img src="docs/meowcore-menu.png" alt="Meow Core" width="600">
+<img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meowcore-menu.png" alt="Meow Core" width="600">
 
 ### Meow Farm
 
 `MeowFarm/`: Picks seeds, compost and toolbelt items for you by priority, and switches the game's farming automations per plot type. Seeds are only picked for plots with the game's Auto Plant on, and compost for plots with Auto Compost on. Also keeps Wine stocked, locks the items it uses and runs the Grain Mill. It never plants, harvests or composts itself.
 
-<img src="docs/meow-farm.png" alt="Meow Farm" width="900">
+<img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meow-farm.png" alt="Meow Farm" width="900">
 
 ### Meow Open
 
 `MeowOpen/`: Opens chests and other openable items automatically. Pick items in its window; locked items can't be added or opened; optional "keep one of each".
 
-<img src="docs/meow-open.png" alt="Meow Open" width="600">
+<img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meow-open.png" alt="Meow Open" width="600">
 
 ### Meow Ranch
 
 `MeowRanch/`: Repairs enclosures and pets animals, refills an enclosure by your priority when an animal dies (keeping a gold floor), feeds the treats you allow while you have enough, and keeps the ranching toolbelt filled.
 
-<img src="docs/meow-ranch.png" alt="Meow Ranch" width="900">
+<img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meow-ranch.png" alt="Meow Ranch" width="900">
 
 ### Meow Runecraft
 
 `MeowRunecraft/`: Once you craft a rune, keeps crafting runes at the ratios you set, using rune packs when they give more. Can take the ratios from a loadout's spell and imbuement, mine essence when it runs out, and keep the toolbelt's potion, utility and tool slots filled.
 
-<img src="docs/meow-runecraft.png" alt="Meow Runecraft" width="600">
+<img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meow-runecraft.png" alt="Meow Runecraft" width="600">
 
 ### Meow Sell
 
 `MeowSell/`: Sells selected items automatically when they enter your bank. Pick items in its window; locked items can't be added or sold; keeps one of each by default.
 
-<img src="docs/meow-sell.png" alt="Meow Sell" width="600">
+<img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meow-sell.png" alt="Meow Sell" width="600">
 
 ## Requirements
 
@@ -71,7 +75,7 @@ To update, unzip the new release over the old one. Don't delete the folders firs
 Feedback, bug reports and ideas are welcome: [open an issue](https://github.com/toadmilk/MeowCore/issues).
 [Pull requests](https://github.com/toadmilk/MeowCore/pulls) are encouraged too.
 Made an automation mod you think would fit well into Meow Core? Please open a pull request and it will likely be
-added. [MeowCore/README.md](MeowCore/README.md) shows how to build one.
+added. [MeowCore/README.md](https://github.com/toadmilk/MeowCore/blob/main/MeowCore/README.md) shows how to build one.
 
 ## Credits
 
@@ -81,8 +85,8 @@ The windows and buttons use the **Astrolabe UI** kit from the [Astrolabe Loader]
 
 ## License
 
-Copyright (c) 2026 toadmilk. Licensed under the GNU General Public License v3.0 (GPL-3.0). See [LICENSE](LICENSE).
+Copyright (c) 2026 toadmilk. Licensed under the GNU General Public License v3.0 (GPL-3.0). See [LICENSE](https://github.com/toadmilk/MeowCore/blob/main/LICENSE).
 
 You may use, change and share these mods. If you share a changed version, keep this copyright notice and release your source under GPL-3.0 too.
 
-`MeowCore/Kit/` is the **Astrolabe UI** kit by **Elocrypt**, still under its own MIT license ([MeowCore/Kit/LICENSE](MeowCore/Kit/LICENSE)).
+`MeowCore/Kit/` is the **Astrolabe UI** kit by **Elocrypt**, still under its own MIT license ([MeowCore/Kit/LICENSE](https://github.com/toadmilk/MeowCore/blob/main/MeowCore/Kit/LICENSE)).
