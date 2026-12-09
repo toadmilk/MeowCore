@@ -62,12 +62,19 @@ public partial class MeowFarm : IMod
     const string PriorityCustom = "custom";
     const string PriorityLowest = "lowest";
     const string PriorityMastery = "mastery";
+    const string PriorityXp = "xp";
+    const string PriorityGp = "gp";
     static readonly (string id, string label)[] Priorities =
     {
         (PriorityCustom, "Custom order"),
+        (PriorityXp, "XP / hour"),
+        (PriorityGp, "GP / hour"),
         (PriorityLowest, "Fewest crops in bank"),
         (PriorityMastery, "Mastery tasks"),
     };
+    // The plot types that can sort by XP / hour and GP / hour.
+    static readonly HashSet<string> RateCategories = new() { "Allotments", "Herbs", "Trees", "Orchard" };
+    static bool HasRates(ActiveFarmingCategory cat) => RateCategories.Contains(Ids.Local(cat.Data.Id));
 
     const string Title = "Meow Farm";
 
@@ -516,7 +523,34 @@ public partial class MeowFarm : IMod
             list = list.OrderBy(r => tasks.TryGetValue(r, out var t) ? t.tier : int.MaxValue)
                 .ThenBy(r => tasks.TryGetValue(r, out var t) ? t.harvests : double.MaxValue).ToList();
         }
+        else if ((s.Priority == PriorityXp || s.Priority == PriorityGp) && HasRates(cat)
+            && cat.Plots.FirstOrDefault(p => p.IsPurchased) is { } plot)
+        {
+            bool xp = s.Priority == PriorityXp;
+            var rate = list.ToDictionary(r => r, r => { var (x, g) = Rates(plot, r); return xp ? x : g; });
+            list = list.OrderByDescending(r => rate[r]).ToList();   // stable: ties keep the custom order
+        }
         return list;
+    }
+
+    // A seed's Farming XP and gold (its raw crop's sell price) per hour on this plot, with your bonuses, from the
+    // game's own stats for it (made and destroyed, as the game's seed tooltip does). A tree that regrows counts all
+    // its harvests over its whole life.
+    static (double xp, double gp) Rates(ActiveFarmingPlot plot, FarmingRecipe recipe)
+    {
+        FarmingActionStats stats = plot.CreateStats(recipe);
+        try
+        {
+            int regrows = Math.Max(0, stats.Regrows.Value);
+            double hours = (stats.Interval.Value + regrows * stats.RegrowInterval.Value) / 3_600_000.0;
+            if (hours <= 0) return (0, 0);
+            double perHour = (1 + regrows) / hours;
+            ItemQuantity product = stats.Product.Value;
+            double price = product.Item?.SellsFor?.Quantity ?? 0;
+            return (stats.Experience.XpToAdd.Value * perHour, product.Quantity * price * perHour);
+        }
+        catch { return (0, 0); }
+        finally { stats.Destroy(); }
     }
 
     // ---------- Mastery tasks ----------
@@ -731,8 +765,9 @@ public partial class MeowFarm : IMod
     {
         if (IsFlowers(cat)) return Priorities.Where(p => p.id == PriorityCustom).ToList();
         var tasks = MasteryTasks();
-        bool hasTasks = cat.Recipes.Any(tasks.ContainsKey);
-        return Priorities.Where(p => p.id != PriorityMastery || hasTasks || s.Priority == PriorityMastery).ToList();
+        bool hasTasks = cat.Recipes.Any(tasks.ContainsKey), rates = HasRates(cat);
+        return Priorities.Where(p => (p.id != PriorityMastery || hasTasks || s.Priority == PriorityMastery)
+            && (rates || (p.id != PriorityXp && p.id != PriorityGp))).ToList();
     }
 
     // A plot type: its seeds (on/off, priority, icons), its compost (on/off, icons) and plots to leave alone.
@@ -777,7 +812,7 @@ public partial class MeowFarm : IMod
         BaseButton seeds = Ui.Check("Seeds", s.Enabled, v => { s.Enabled = v; SaveSettings(); });
         seeds.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
         seedRow.AddChild(seeds);
-        var priority = new OptionButton { TooltipText = "Custom order: plots get the first seed you can plant.\nFewest crops in bank: plots get the seed whose crop (what you harvest, not the seed) you have the fewest of, counting the grain mill's stored goods too.\nMastery tasks: easiest unfinished Mastery Guild task first, then the one closest to done." };
+        var priority = new OptionButton { TooltipText = "Custom order: plots get the first seed you can plant.\nXP / hour: the most Farming XP per hour, with your bonuses.\nGP / hour: the most gold per hour from the raw, unprocessed crop.\nFewest crops in bank: plots get the seed whose crop (what you harvest, not the seed) you have the fewest of, counting the grain mill's stored goods too.\nMastery tasks: easiest unfinished Mastery Guild task first, then the one closest to done." };
         var sorts = Sorts(cat, s);
         foreach (var (_, label) in sorts) priority.AddItem(label);
         priority.Selected = Math.Max(0, sorts.FindIndex(p => p.id == s.Priority));

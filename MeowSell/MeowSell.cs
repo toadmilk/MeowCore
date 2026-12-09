@@ -344,7 +344,7 @@ public class MeowSell : IMod
         _search.TextChanged += _ => ApplyFilters();
         searchRow.AddChild(_search);
         searchRow.AddChild(Ui.Btn("X", () => { _search.Text = ""; ApplyFilters(); }));
-        searchRow.AddChild(Ui.Btn("Reset filters", ResetFilters));
+        searchRow.AddChild(Ui.ResetBtn(ResetFilters));   // the filters back to their defaults
 
         // 3) the six filters in an even 3 x 2 grid, each showing its current choice ("Type: Food")
         _filters.Clear();
