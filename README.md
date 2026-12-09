@@ -58,12 +58,12 @@ Tested on Melvor Idle 2 v0.11.8 with Astrolabe Loader 0.5.8 and Melvor Mod Loade
 2. Unzip it into `Melvor Idle 2\mods`, so you get `mods\MeowCore`, `mods\MeowFarm` and so on.
 3. Start the game.
 
-Meow Core is required; the other mods are optional, so delete any folder you don't want.
+Meow Core is required; the other mods are optional, so just delete the folders of any you don't want.
 To update, unzip the new release over the old one. Don't delete the folders first: your settings are saved in them.
 
 ## Enjoying the mods?
 
-⭐ If they save you some clicks, please [star the repo](https://github.com/toadmilk/MeowCore).
+⭐ If they save you some clicks, please star the repo and chuck me a follow.
 
 ## Feedback and contributing
 
@@ -74,7 +74,7 @@ added. [MeowCore/README.md](MeowCore/README.md) shows how to build one.
 
 ## Credits
 
-Inspired by **SEMI** (Scripting Engine for Melvor Idle). Huge thanks to **Psycast** and **TehAlpacalypse** for creating SEMI Core and all of its submods, which these mods are based off. I also worked on SEMI's Auto Farming & SEMI's Auto Runecrafting, specifically on the Into the Abyss expansion updates.
+Inspired by **SEMI** (Scripting Engine for Melvor Idle). Huge thanks to **Psycast** and **TehAlpacalypse** for creating [SEMI Core](https://mod.io/g/melvoridle/m/semi-core#description) and all of its submods, which these mods are based off. I also worked on [SEMI's Auto Farming](https://mod.io/g/melvoridle/m/semi-auto-farming#description) & [SEMI's Auto Runecrafting](https://mod.io/g/melvoridle/m/semi-auto-runecrafting#description), specifically on the Into the Abyss expansion updates.
 
 The windows and buttons use the **Astrolabe UI** kit from the [Astrolabe Loader](https://github.com/Astrolabe-Melvor/loader). Thanks to **Elocrypt** for making Astrolabe.
 
