@@ -46,29 +46,15 @@ public class MeowcoreMod : IMod
         MenuKey();
     }
 
-    // F2 opens and closes the menu. Both loaders list mod windows in their Mods menu (F1) with a key the player can
-    // change there; F2 is the default. Left alone if the game
-    // uses F2. A loader without that menu has no key: the top-bar entry still opens the menu.
-    void MenuKey()
-    {
-        foreach (StringName action in InputMap.GetActions())
-            foreach (InputEvent ev in InputMap.ActionGetEvents(action))
-                if (ev is InputEventKey key && (key.Keycode == Key.F2 || key.PhysicalKeycode == Key.F2))
-                {
-                    _ctx.Log($"F2 is the game's \"{action}\" key, so the Meow Core menu has no key.");
-                    return;
-                }
-        // looked up rather than called, so a loader that predates it still loads Meow Core
-        var add = typeof(ModContext).GetMethod("AddWindow", new[] { typeof(string), typeof(Action), typeof(Key) });
-        if (add != null) add.Invoke(_ctx, new object[] { "Meow Core", (Action)ToggleMenu, Key.F2 });
-        else _ctx.Log("This loader has no Mods menu, so the Meow Core menu has no key; use the top-bar entry.");
-    }
+    // F2 opens and closes the menu (changeable in the loader's Mods menu, F1).
+    void MenuKey() => MeowcoreApi.AddKey(_ctx, "Meow Core", ToggleMenu, Key.F2);
 
     void Upkeep() => _upkeep = true;
 
     internal void Log(string message) => _ctx.Log(message);
 
     // ================= frame loop =================
+    // Runs every frame, but only acts on work the game's events handed over; otherwise it returns straight away.
     void OnFrame()
     {
         MainThread.Drain();                        // work handed over from the game's background threads

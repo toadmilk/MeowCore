@@ -86,9 +86,11 @@ public class MeowSell : IMod
             icon: () => _coinIcon,
             open: ShowWindow,
             enabled: () => _settings.Enabled);   // the menu entry is green while auto sell is on, grey while off
+        MeowcoreApi.AddKey(ctx, Title, ShowWindow, Key.F3);   // F3 opens and closes the window (changeable in F1)
     }
 
     // ================= frame loop =================
+    // Runs every frame, but only acts on flags the game's events set; otherwise it returns straight away.
     void OnFrame()
     {
         if (_game == null || GameAccess.IsComputingOffline) return;   // only acts on what the bank's events flagged
@@ -327,13 +329,7 @@ public class MeowSell : IMod
         top.AddChild(_checks.Add("Auto sell", () => _settings.Enabled, SetEnabled));
         top.AddChild(_checks.Add("Show notifications", () => _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); }));
         top.AddChild(Ui.Spacer());
-        var keepRow = new HBoxContainer { SizeFlagsVertical = Control.SizeFlags.ShrinkCenter };
-        keepRow.AddThemeConstantOverride("separation", Ui.IconGap);
-        keepRow.AddChild(new Label { Text = "Keep at least", VerticalAlignment = VerticalAlignment.Center });
-        _keep = Ui.Number(0, 1_000_000_000, _settings.KeepAtLeast);
-        _keep.CustomMinimumSize = new Vector2(96, 0);
-        _keep.ValueChanged += v => { _settings.KeepAtLeast = Math.Max(0, (int)v); SaveSettings(); };
-        keepRow.AddChild(_keep);
+        (Control keepRow, _keep) = Ui.KeepAtLeast(_settings.KeepAtLeast, v => { _settings.KeepAtLeast = v; SaveSettings(); });
         top.AddChild(keepRow);
 
         // 2) search across the full width, with clear and reset-everything on the right

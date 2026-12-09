@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>MeowBury</AssemblyName>
+    <Version>1.0.0</Version>
+    <Nullable>enable</Nullable>
+    <DebugType>none</DebugType>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <!-- The project folder is also the output folder, so the SDK's default **/*.cs glob can end up excluding our source. List it explicitly. -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+
+    <!-- GameDir (where the game is installed) comes from ..\Directory.Build.props. -->
+
+    <!-- Build straight into the game: mods\MeowBury\MeowBury.dll -->
+    <OutputPath>$(GameDir)\mods\$(AssemblyName)\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Compile against the loader, Godot and the game. Private=false: the game already has them. -->
+    <Reference Include="MelvorModLoader">
+      <HintPath>$(GameDir)\data_MelvorModLoader_windows_x86_64\MelvorModLoader.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="GodotSharp">
+      <HintPath>$(GameDir)\data_GamesByMalcs.Melvor2_windows_x86_64\GodotSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="GamesByMalcs.Melvor2">
+      <HintPath>$(GameDir)\data_GamesByMalcs.Melvor2_windows_x86_64\GamesByMalcs.Melvor2.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- MeowCore (mods\MeowCore): the menu, the UI kit wrapper, Recent Events, settings helpers.
+         Building MeowBury builds MeowCore first. Private=false: the loader loads mods\MeowCore\MeowCore.dll
+         once for every mod, so no copy goes into this folder (a copy here would load twice). -->
+    <ProjectReference Include="..\MeowCore\MeowCore.csproj">
+      <Private>false</Private>
+    </ProjectReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="**\*.cs" Exclude="obj\**;bin\**" />
+  </ItemGroup>
+</Project>

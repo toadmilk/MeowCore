@@ -15,9 +15,13 @@ They take away the tedium, never the challenge. They only do what you could do b
 
 ### Meow Core
 
-`MeowCore/`: The shared base. Adds a Meow Core entry to the top bar and a menu listing the installed Meow Core mods (also opened with **F2**, changeable in the loader's F1 menu). Other mods build on it. Details: [MeowCore/README.md](https://github.com/toadmilk/MeowCore/blob/main/MeowCore/README.md).
+`MeowCore/`: The shared base. Adds a Meow Core entry to the top bar and a menu listing the installed Meow Core mods (also opened with **F2**). Each mod's window has its own key too: **F3** Sell, **F4** Farm, **F5** Ranch, **F6** Runecraft, **F7** Open, **F8** Bury. All keys can be changed in the loader's F1 menu. Other mods build on it. Details: [MeowCore/README.md](https://github.com/toadmilk/MeowCore/blob/main/MeowCore/README.md).
 
 <img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meowcore-menu.png" alt="Meow Core" width="600">
+
+### Meow Bury
+
+`MeowBury/`: Buries bones and other buryable items automatically as they reach the bank, for Prayer Points, using the game's own Bury action. Pick items in its window; locked items can't be added or buried; keeps one of each by default.
 
 ### Meow Farm
 
@@ -27,7 +31,7 @@ They take away the tedium, never the challenge. They only do what you could do b
 
 ### Meow Open
 
-`MeowOpen/`: Opens chests and other openable items automatically. Pick items in its window; locked items can't be added or opened; optional "keep one of each".
+`MeowOpen/`: Opens chests and other openable items automatically. Pick items in its window; locked items can't be added or opened; keeps one of each by default.
 
 <img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meow-open.png" alt="Meow Open" width="600">
 

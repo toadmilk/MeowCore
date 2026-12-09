@@ -31,6 +31,8 @@ public interface IWin
     void PlaceAt(Vector2 anchor);
     /// <summary>An icon in the title bar, before the title (null takes it away).</summary>
     void SetIcon(Texture2D? icon);
+    /// <summary>The title it was made with.</summary>
+    string Title { get; }
 }
 
 abstract class WinBase : IWin
@@ -39,6 +41,8 @@ abstract class WinBase : IWin
     bool _open;
 
     protected WinBase(Action? onClosed) { _onClosed = onClosed; }
+
+    public string Title { get; protected init; } = "";
 
     // Set by MeowCore just before it switches windows (menu -> feature, feature -> Back -> menu): the next window
     // to open takes the place of the one closing, same top edge and same middle, so the menu and the feature
@@ -121,6 +125,7 @@ sealed class KitWin : WinBase
 
     public KitWin(string title, float width, Action? onClosed, string subtitle = "") : base(onClosed)
     {
+        Title = title;
         // size = the smallest the window may be: just the width asked for (0 = none), so it hugs its content
         _w = new KitWindow(title, subtitle, new Vector2(width, 0));
         _w.Closed += Closed;   // its own Close button, or Close() below

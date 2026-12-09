@@ -113,6 +113,7 @@ public partial class MeowRunecraft : IMod
             icon: () => _icon,
             open: ShowWindow,
             enabled: () => _settings.Enabled);
+        MeowcoreApi.AddKey(ctx, Title, ShowWindow, Key.F6);   // F6 opens and closes the window (changeable in F1)
     }
 
     void OnCharacterOpened(Game game)
@@ -223,7 +224,8 @@ public partial class MeowRunecraft : IMod
         _unhook.Clear();
     }
 
-    // ================= frame loop: only acts on what the events flagged =================
+    // ================= frame loop =================
+    // Runs every frame, but only acts on flags the game's events set; otherwise it returns straight away.
     void OnFrame()
     {
         if (_game == null || _rc == null || GameAccess.IsComputingOffline) return;   // flags kept until offline catch-up ends

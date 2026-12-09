@@ -123,6 +123,7 @@ public partial class MeowFarm : IMod
             icon: () => _icon,
             open: ShowWindow,
             enabled: () => _settings.Enabled);   // green while auto farm is on, grey while off
+        MeowcoreApi.AddKey(ctx, Title, ShowWindow, Key.F4);   // F4 opens and closes the window (changeable in F1)
     }
 
     void OnCharacterOpened(Game game)
@@ -160,6 +161,7 @@ public partial class MeowFarm : IMod
     }
 
     // ================= frame loop =================
+    // Runs every frame, but only acts on flags the game's events set; otherwise it returns straight away.
     void OnFrame()
     {
         if (_game != null) MillFrame();      // the grain mill panel and automation

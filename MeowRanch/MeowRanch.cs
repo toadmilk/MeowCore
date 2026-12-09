@@ -111,6 +111,7 @@ public partial class MeowRanch : IMod
             open: ShowWindow,
             enabled: () => _settings.Enabled && (_settings.AutoRepair || _settings.AutoPet || _settings.ManageTreats
                 || _settings.Toolbelt.PotionsEnabled || _settings.Toolbelt.UtilityEnabled || (_settings.AutoBuy && _settings.Lands.Values.Any(l => l.Buy))));   // green while on and doing something
+        MeowcoreApi.AddKey(ctx, Title, ShowWindow, Key.F5);   // F5 opens and closes the window (changeable in F1)
     }
 
     void OnCharacterOpened(Game game)
@@ -185,6 +186,7 @@ public partial class MeowRanch : IMod
     }
 
     // ================= frame loop =================
+    // Runs every frame, but only acts on flags the game's events set; otherwise it returns straight away.
     void OnFrame()
     {
         if (_game != null && _settings.Enabled && _watched != null && !GameAccess.IsComputingOffline

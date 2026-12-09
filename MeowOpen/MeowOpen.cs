@@ -23,7 +23,8 @@ public class MeowOpen : IMod
     public sealed class Settings
     {
         public bool Enabled { get; set; } = false;         // master switch: off = nothing is opened
-        public bool KeepOne { get; set; } = true;         // keep one of each opened item (on by default)
+        public int KeepAtLeast { get; set; } = 1;          // never open the last N of an item
+        public bool? KeepOne { get; set; }                 // the old on/off setting: read once, then dropped
         public bool ShowNotifications { get; set; } = true;
         public List<string> Items { get; set; } = new();  // item ids selected for auto open (= "enabled")
     }
@@ -54,6 +55,7 @@ public class MeowOpen : IMod
     ItemGrid? _grid;
     Game? _gridGame;   // the character the grid's tiles were built for
     readonly CheckBoxes _checks = new();
+    SpinBox? _keep;
 
     public void OnLoad(ModContext ctx)
     {
@@ -81,9 +83,11 @@ public class MeowOpen : IMod
             icon: FirstOpenableIcon,
             open: ShowWindow,
             enabled: () => _settings.Enabled);   // the menu entry is green while auto open is on, grey while off
+        MeowcoreApi.AddKey(ctx, Title, ShowWindow, Key.F7);   // F7 opens and closes the window (changeable in F1)
     }
 
     // ================= frame loop =================
+    // Runs every frame, but only acts on flags the game's events set; otherwise it returns straight away.
     void OnFrame()
     {
         if (_game == null || GameAccess.IsComputingOffline) return;   // flags kept until offline catch-up ends
@@ -96,6 +100,8 @@ public class MeowOpen : IMod
         _game = game;
         _pending.Clear();
         _settings = _store.Load(game);
+        if (_settings.KeepOne is bool keepOne) { _settings.KeepAtLeast = keepOne ? 1 : 0; _settings.KeepOne = null; }
+        if (_settings.KeepAtLeast < 0) _settings.KeepAtLeast = 0;
         SelectionChanged();
         _openables = game.Data.GetDataRegistryOutput<Item>().GetAllObjects()
             .Where(i => i.Capabilities.TryGet<OpenableCapability>(out _))
@@ -134,8 +140,7 @@ public class MeowOpen : IMod
             return;
         }
 
-        int qty = GameBank.Quantity(item);
-        if (_settings.KeepOne) qty--;
+        int qty = GameBank.Quantity(item) - _settings.KeepAtLeast;
         if (qty <= 0) return;
 
         try
@@ -196,6 +201,7 @@ public class MeowOpen : IMod
         if (_game == null) return;
         if (_win is not { Valid: true }) BuildWindow();
         _checks.Refresh();
+        if (_keep != null && GodotObject.IsInstanceValid(_keep)) _keep.SetValueNoSignal(_settings.KeepAtLeast);
         RebuildGrid();
         MeowcoreApi.CloseMenu();
         _win!.Open();   // MeowCore centres it when it is opened from the menu
@@ -216,14 +222,16 @@ public class MeowOpen : IMod
         VBoxContainer body = win.Body;
         body.AddThemeConstantOverride("separation", 10);
 
-        // the three settings, all the same kind of check box
+        // the two switches on the left, how many of each item to keep on the right
         _checks.Clear();
         var top = new HBoxContainer();
         top.AddThemeConstantOverride("separation", 16);
         body.AddChild(Ui.Indent(top, 8));   // a little in from the window's left edge
         top.AddChild(_checks.Add("Auto open", () => _settings.Enabled, SetEnabled));
-        top.AddChild(_checks.Add("Keep one of each", () => _settings.KeepOne, v => { _settings.KeepOne = v; SaveSettings(); }));
         top.AddChild(_checks.Add("Show notifications", () => _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); }));
+        top.AddChild(Ui.Spacer());
+        (Control keepRow, _keep) = Ui.KeepAtLeast(_settings.KeepAtLeast, v => { _settings.KeepAtLeast = v; SaveSettings(); });
+        top.AddChild(keepRow);
 
 
         // the grid sits straight in the body: no scrolling, the window fits it

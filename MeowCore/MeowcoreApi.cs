@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Godot;
+using MelvorModLoader;
 
 namespace Meowcore;
 
@@ -54,6 +55,36 @@ public static class MeowcoreApi
     {
         if (s_mod != null) s_mod.Log(message);
         else lock (s_earlyLog) s_earlyLog.Add(message);
+    }
+
+    // ---- keys ----
+    /// <summary>
+    /// Gives a mod window a key: <paramref name="key"/> opens it with <paramref name="open"/>, and closes it again
+    /// while a window titled <paramref name="title"/> is showing. Both loaders list it in their Mods menu (F1),
+    /// where the player can change the key. Skipped if the game itself uses that key, or the loader has no Mods menu.
+    /// </summary>
+    public static void AddKey(ModContext ctx, string title, Action open, Key key)
+    {
+        foreach (StringName action in InputMap.GetActions())
+        {
+            if (action.ToString().StartsWith("ui_")) continue;   // Godot's built-in UI actions (F5 refreshes file dialogs), not game keys
+            foreach (InputEvent ev in InputMap.ActionGetEvents(action))
+                if (ev is InputEventKey k && (k.Keycode == key || k.PhysicalKeycode == key))
+                {
+                    ctx.Log($"{key} is the game's \"{action}\" key, so {title} has no key.");
+                    return;
+                }
+        }
+        void Toggle()
+        {
+            if (GameSession.Current == null) return;
+            if (OpenWindows().Any(w => w.Title == title)) CloseAll();
+            else open();
+        }
+        // looked up rather than called, so a loader that predates it still loads
+        var add = typeof(ModContext).GetMethod("AddWindow", new[] { typeof(string), typeof(Action), typeof(Key) });
+        if (add != null) add.Invoke(ctx, new object[] { title, (Action)Toggle, key });
+        else ctx.Log($"This loader has no Mods menu, so {title} has no key.");
     }
 
     // ---- windows ----

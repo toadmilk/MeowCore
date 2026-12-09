@@ -95,6 +95,20 @@ public static class Ui
         return Kit.Spin(box);
     }
 
+    /// <summary>"Keep at least [N]": a label and a number box, for how many of each item a mod leaves in the bank.
+    /// <paramref name="changed"/> gets the new amount (never below 0). Returns the row and the box (to set it later).</summary>
+    public static (Control row, SpinBox box) KeepAtLeast(int value, Action<int> changed)
+    {
+        var row = new HBoxContainer { SizeFlagsVertical = Control.SizeFlags.ShrinkCenter };
+        row.AddThemeConstantOverride("separation", IconGap);
+        row.AddChild(new Label { Text = "Keep at least", VerticalAlignment = VerticalAlignment.Center });
+        SpinBox box = Number(0, 1_000_000_000, value);
+        box.CustomMinimumSize = new Vector2(96, 0);
+        box.ValueChanged += v => changed(Math.Max(0, (int)v));
+        row.AddChild(box);
+        return (row, box);
+    }
+
     /// <summary>Empty space that takes up the rest of a row (pushes what follows to the right).</summary>
     public static Control Spacer() => Kit.Spacer();
 
