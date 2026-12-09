@@ -146,6 +146,7 @@ public partial class MeowFarm : IMod
         _farming = null;
         _categories = new();
         _toolbelt?.Clear();
+        lock (_harvested) _harvested.Clear();
     }
 
     // ================= frame loop =================
@@ -204,8 +205,7 @@ public partial class MeowFarm : IMod
             string text = numbers.Count == 1
                 ? $"{cat.Data.DisplayName.Text} plot {numbers[0]} needs planting by hand."
                 : $"{cat.Data.DisplayName.Text} plots {string.Join(", ", numbers)} need planting by hand.";
-            if (!RecentEvents.Post(_game, Title, RecentEvents.Icon(cat.Data.Icon) + RecentEvents.Escape(text), cat.Data.Icon, log: _ctx.Log))
-                Ui.Toast(text, cat.Data.Icon);
+            RecentEvents.Notice(_game, Title, text, cat.Data.Icon, _ctx.Log);
         }
     }
 
@@ -216,7 +216,12 @@ public partial class MeowFarm : IMod
         _watched = farm;
         void Both() { _checkFarm = true; _checkWine = true; }
         EventHandler<FarmingPlotRecipeEventArgs> recipe = (_, _) => Both();
-        EventHandler<FarmingRecipeHarvestedEventArgs> harvested = (_, e) => { Both(); lock (_harvested) _harvested.Add(e.Plot); };
+        EventHandler<FarmingRecipeHarvestedEventArgs> harvested = (_, e) =>
+        {
+            Both();
+            if (_settings.Enabled && _settings.ShowNotifications)   // only read (and cleared) while auto farm is on
+                lock (_harvested) if (!_harvested.Contains(e.Plot)) _harvested.Add(e.Plot);
+        };
         EventHandler<PlotCompostedEventArgs> composted = (_, _) => Both();
         EventHandler<FarmingAutomationEventArgs> paid = (_, _) => Both();
         EventHandler costsChanged = (_, _) => Both();
@@ -233,6 +238,13 @@ public partial class MeowFarm : IMod
             EventHandler<ValueChangedEventArgs<int>> bought = (_, _) => { Both(); _checkLocks = true; _plotsBought = true; };
             cat.UnlockedRecipeCountChanged += changed; cat.PurchasedPlotCountChanged += bought;
             _unwatch.Add(() => { cat.UnlockedRecipeCountChanged -= changed; cat.PurchasedPlotCountChanged -= bought; });
+            // a plot's Auto Plant or Auto Compost switched: its seed and compost are picked (or left) from now on
+            EventHandler<ValueChangedEventArgs<bool>> auto = (_, _) => { Both(); _checkLocks = true; };
+            foreach (ActiveFarmingPlot plot in cat.Plots)
+            {
+                plot.AutoPlantChanged += auto; plot.AutoCompostChanged += auto;
+                _unwatch.Add(() => { plot.AutoPlantChanged -= auto; plot.AutoCompostChanged -= auto; });
+            }
         }
         if (_farming?.MasteryGuild is { } guild)   // a task done: the next one may want a different seed
         {
@@ -355,14 +367,15 @@ public partial class MeowFarm : IMod
         foreach (ActiveFarmingCategory cat in _categories)
         {
             if (!_settings.Farming.TryGetValue(cat.Data.Id, out CategorySettings? s)) continue;
-            if (s.Enabled)
+            var plots = cat.Plots.Where(p => p.IsPurchased && !_settings.IgnoredPlots.Contains(p.Plot.Id)).ToList();
+            if (s.Enabled && plots.Any(p => p.AutoPlant))   // seeds are only picked for plots with Auto Plant on
             {
                 var off = new HashSet<string>(s.Disabled);
                 foreach (FarmingRecipe r in cat.Recipes)
                     if (!off.Contains(r.Id))
                         foreach (var seed in r.Ingredients?.Items ?? Enumerable.Empty<ItemQuantity>()) _needed.Add(seed.Item);
             }
-            if (s.CompostEnabled && cat.Data.CanCompost)
+            if (s.CompostEnabled && cat.Data.CanCompost && plots.Any(p => p.AutoCompost))   // likewise Auto Compost
                 foreach (Item c in CompostItems()) if (!s.CompostDisabled.Contains(c.Id)) _needed.Add(c);
         }
         foreach (Item t in Toolbelt.Needed()) _needed.Add(t);
@@ -444,11 +457,11 @@ public partial class MeowFarm : IMod
             foreach (ActiveFarmingPlot plot in cat.Plots)
             {
                 if (!plot.IsPurchased || _settings.IgnoredPlots.Contains(plot.Plot.Id)) continue;
-                plots++;
                 try
                 {
-                    if (s.Enabled && !PickSeed(farm, plot, ordered)) seedless++;
-                    if (composts) PickCompost(farm, plot, compostOrder);
+                    // the seed only on a plot with Auto Plant on, the compost only with Auto Compost on
+                    if (s.Enabled && plot.AutoPlant) { plots++; if (!PickSeed(farm, plot, ordered)) seedless++; }
+                    if (composts && plot.AutoCompost) PickCompost(farm, plot, compostOrder);
                 }
                 catch (Exception ex) { _ctx.Log($"Could not pick for {plot.Plot.Id}: {ex.Message}"); }
             }
@@ -467,9 +480,7 @@ public partial class MeowFarm : IMod
         string id = cat.Data.Id;
         if (!none) { _noSeedsWarned.Remove(id); return; }
         if (!_noSeedsWarned.Add(id) || _game == null || !_settings.ShowNotifications) return;
-        string text = $"{cat.Data.DisplayName.Text}: no seeds left to plant.";
-        if (!RecentEvents.Post(_game, Title, RecentEvents.Icon(cat.Data.Icon) + RecentEvents.Escape(text), cat.Data.Icon, log: _ctx.Log))
-            Ui.Toast(text, cat.Data.Icon);
+        RecentEvents.Notice(_game, Title, $"{cat.Data.DisplayName.Text}: no seeds left to plant.", cat.Data.Icon, _ctx.Log);
     }
 
     // False when nothing on the list can be planted on this plot right now.
@@ -688,7 +699,8 @@ public partial class MeowFarm : IMod
         _panels.AddThemeConstantOverride("v_separation", 10);
         body.AddChild(_panels);
 
-        Label note = Ui.Dim("Meow Farm only picks each plot's seed and compost; the game's own farming automations still incur the Wine cost. "
+        Label note = Ui.Dim("Meow Farm only picks seeds for plots with Auto Plant on and compost for plots with Auto Compost on; "
+            + "the game's automations still cost Wine. "
             + "A plot that is already empty needs planting once by hand. The seeds, compost, toolbelt items and Wine it uses are locked in the bank.");
         note.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         note.CustomMinimumSize = new Vector2(200, 0);
@@ -727,7 +739,7 @@ public partial class MeowFarm : IMod
     Control Panel(ActiveFarmingCategory cat)
     {
         CategorySettings s = Category(cat);
-        var panel = new PanelContainer();
+        PanelContainer panel = Ui.CardPanel();
         if (!cat.Recipes.Any(HasAutomation)) panel.Modulate = new Color(1, 1, 1, 0.45f);   // no Farmhand for any of it yet
         var box = new VBoxContainer();
         box.AddThemeConstantOverride("separation", 6);

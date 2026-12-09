@@ -1,0 +1,7 @@
+<Project>
+  <!-- Shared by every mod's .csproj. Where the game is installed: by default the folder this mods folder is in,
+       so a clone inside Melvor Idle 2\mods builds as is. Somewhere else: dotnet build /p:GameDir="C:\path	o\Melvor Idle 2" -->
+  <PropertyGroup>
+    <GameDir Condition="'$(GameDir)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))</GameDir>
+  </PropertyGroup>
+</Project>

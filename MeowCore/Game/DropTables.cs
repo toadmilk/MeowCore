@@ -23,6 +23,9 @@ public static class DropTables
     static readonly Dictionary<Item, IReadOnlyDictionary<Item, double>> s_cache = new(System.Collections.Generic.ReferenceEqualityComparer.Instance);
     static readonly IReadOnlyDictionary<Item, double> s_empty = new Dictionary<Item, double>();
 
+    // A character's items are its own objects: the cache is emptied when it closes (Meow Core does this).
+    internal static void Clear() => s_cache.Clear();
+
     /// <summary>Each reward of <paramref name="openable"/> with its chance per open (0..1).</summary>
     public static IReadOnlyDictionary<Item, double> GetShares(Item openable)
     {

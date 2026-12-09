@@ -9,8 +9,7 @@
     <!-- The project folder is also the output folder, so the SDK's default **/*.cs glob can end up excluding our source. List it explicitly. -->
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
 
-    <!-- Where the game is installed. Change this if your Steam library is somewhere else. -->
-    <GameDir Condition="'$(GameDir)' == ''">E:\SteamLibrary2\steamapps\common\Melvor Idle 2</GameDir>
+    <!-- GameDir (where the game is installed) comes from ..\Directory.Build.props. -->
 
     <!-- Build straight into the game: mods\MeowRanch\MeowRanch.dll -->
     <OutputPath>$(GameDir)\mods\$(AssemblyName)\</OutputPath>

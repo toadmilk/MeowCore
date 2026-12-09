@@ -14,8 +14,7 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
 
-    <!-- Where the game is installed. Change this if your Steam library is somewhere else. -->
-    <GameDir Condition="'$(GameDir)' == ''">E:\SteamLibrary2\steamapps\common\Melvor Idle 2</GameDir>
+    <!-- GameDir (where the game is installed) comes from ..\Directory.Build.props. -->
 
     <!-- Build straight into the game: mods\MeowCore\MeowCore.dll -->
     <OutputPath>$(GameDir)\mods\$(AssemblyName)\</OutputPath>

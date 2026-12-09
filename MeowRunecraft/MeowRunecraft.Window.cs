@@ -168,7 +168,8 @@ public partial class MeowRunecraft
     // One rune: its icon, name and bank count, and its ratio. Greyed while you can't craft it.
     Control Tile(ActiveArtisanRecipe rune)
     {
-        var panel = new PanelContainer { CustomMinimumSize = new Vector2(190, 0) };
+        PanelContainer panel = Ui.CardPanel();
+        panel.CustomMinimumSize = new Vector2(190, 0);
         var box = new VBoxContainer();
         box.AddThemeConstantOverride("separation", 6);
         panel.AddChild(Ui.Indent(box, 8, 6, 8, 8));

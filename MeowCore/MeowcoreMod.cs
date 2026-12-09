@@ -43,6 +43,25 @@ public class MeowcoreMod : IMod
         {
             if (ReferenceEquals(n, _button) || ReferenceEquals(n, _keep?.Copy) || EventFilter.Owns(n)) _upkeep = true;
         };
+        MenuKey();
+    }
+
+    // F2 opens and closes the menu. Both loaders list mod windows in their Mods menu (F1) with a key the player can
+    // change there; F2 is the default. Left alone if the game
+    // uses F2. A loader without that menu has no key: the top-bar entry still opens the menu.
+    void MenuKey()
+    {
+        foreach (StringName action in InputMap.GetActions())
+            foreach (InputEvent ev in InputMap.ActionGetEvents(action))
+                if (ev is InputEventKey key && (key.Keycode == Key.F2 || key.PhysicalKeycode == Key.F2))
+                {
+                    _ctx.Log($"F2 is the game's \"{action}\" key, so the Meow Core menu has no key.");
+                    return;
+                }
+        // looked up rather than called, so a loader that predates it still loads Meow Core
+        var add = typeof(ModContext).GetMethod("AddWindow", new[] { typeof(string), typeof(Action), typeof(Key) });
+        if (add != null) add.Invoke(_ctx, new object[] { "Meow Core", (Action)ToggleMenu, Key.F2 });
+        else _ctx.Log("This loader has no Mods menu, so the Meow Core menu has no key; use the top-bar entry.");
     }
 
     void Upkeep() => _upkeep = true;
@@ -56,6 +75,7 @@ public class MeowcoreMod : IMod
         if (GameSession.Update())                  // a character opened or closed (mods were told)
         {
             _game = GameSession.Current;
+            DropTables.Clear();                          // its items belonged to the character that closed
             if (_game == null) MeowcoreApi.CloseAll();   // back to the main menu
             _upkeep = true;
         }

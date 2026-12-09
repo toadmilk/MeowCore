@@ -165,10 +165,11 @@ public sealed class ToolbeltLists
         };
     }
 
-    /// <summary>Fills the slots of each list that is on.</summary>
+    /// <summary>Fills the slots of each list that is on, and locks the items the lists use in the bank.</summary>
     public void Equip()
     {
         if (_entity()?.Toolbelt == null) return;
+        foreach (Item item in Needed()) GameBank.Lock(item);   // so Meow Sell (if installed) leaves them
         try
         {
             if (S.PotionsEnabled) Fill(_potion.SlotCategory, Ordered(S.PotionOrder, S.PotionDisabled, S.PotionPriority, Potions, _potion.Sorts));
@@ -263,7 +264,7 @@ public sealed class ToolbeltLists
         Control panel = box;
         if (boxed)
         {
-            panel = new PanelContainer();
+            panel = Ui.CardPanel();
             panel.AddChild(Ui.Indent(box, 8, 6, 8, 8));
         }
 

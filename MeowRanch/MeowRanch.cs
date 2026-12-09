@@ -198,8 +198,7 @@ public partial class MeowRanch : IMod
         if (_checkTools && _win is not { Valid: true, Visible: true })   // waits while the settings are being changed
         {
             _checkTools = false;
-            foreach (var item in _toolbelt.Needed()) GameBank.Lock(item);   // so Meow Sell (if installed) leaves them
-            _toolbelt.Equip();
+            _toolbelt.Equip();   // also locks the items it uses
         }
     }
 

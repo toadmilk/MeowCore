@@ -136,7 +136,7 @@ public static class Ui
         Control panel = box;
         if (boxed)
         {
-            panel = new PanelContainer();
+            panel = CardPanel();
             panel.AddChild(Indent(box, 8, 6, 8, 8));
         }
         var head = new HBoxContainer();
@@ -149,10 +149,20 @@ public static class Ui
         return box;
     }
 
+    /// <summary>A panel in the game's worn card look (like the Meow Core menu's cards and the mill panel), the same
+    /// size as a plain panel: the window's own panel texture made every box a flat black one on the black window.</summary>
+    public static PanelContainer CardPanel()
+    {
+        var panel = new PanelContainer();
+        panel.AddThemeStyleboxOverride("panel", s_card ??= Kit.Box(Kit.Tooltip, 14, 12));   // a plain panel's room inside
+        return panel;
+    }
+    static StyleBox? s_card;
+
     /// <summary>A card: a panel added to <paramref name="parent"/>, with a box inside for its rows.</summary>
     public static VBoxContainer Card(Container parent)
     {
-        var panel = new PanelContainer();
+        var panel = CardPanel();
         var box = new VBoxContainer();
         box.AddThemeConstantOverride("separation", 10);
         panel.AddChild(Indent(box, 8, 6, 8, 8));

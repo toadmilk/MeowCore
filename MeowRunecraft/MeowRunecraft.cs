@@ -109,7 +109,7 @@ public partial class MeowRunecraft : IMod
             if (ReferenceEquals(item, _runegrafter)) _checkTools = true;
         };
 
-        MeowcoreApi.RegisterFeature("meowrunecraft", Title, "Crafts runes at the ratios you set.",
+        MeowcoreApi.RegisterFeature("meowrunecraft", Title, "Crafts runes at the ratios you set or sync from a loadout.",
             icon: () => _icon,
             open: ShowWindow,
             enabled: () => _settings.Enabled);

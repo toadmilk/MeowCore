@@ -32,7 +32,8 @@ IWin win = Ui.MakeWindow("My Mod", 0, onClosed: Save);   // then fill win.Body
 void ShowMyWindow() { MeowcoreApi.CloseMenu(); win.Open(); }
 ```
 
-The Meow Core button in the top bar closes every window made this way.
+The Meow Core button in the top bar (or **F2**) closes every window made this way. F2 is listed in the loader's
+Mods menu (F1), where it can be changed.
 
 **4. Settings.** `new CharacterSettings<MySettings>(ctx.Directory)`, then `Load(game)` and `Save(game, s)`.
 Settings are kept per save.
@@ -57,23 +58,30 @@ problem's notice once, and again only after `Resolved`.
 **Windows and controls:** `Ui`, in `Ui/`
 - `Ui.MakeWindow`, `Ui.Toggle`: windows that always fit their content.
 - `Btn`, `Check`, `Number`, `Heading`, `Hint`, `Dim`, `Indent`, `Icon`, `Spacer`, `LoadTexture`, `Toast`
+- `Section`: an icon and title with a column under it. `Card`: a panel to group sections in.
+- `CardPanel`: a bare panel in the game's worn card look. Use it for any box inside a window (a plain
+  `PanelContainer` comes out as a flat black box).
+- `ResetBtn`: the small square ⟲ button.
 - `StyleToggle`: a tile that is green while on. `LockBadge`: the bank lock mark.
 - `CheckBoxes`: a list of settings checkboxes (`Add`, `Refresh`).
 - `ItemGrid`: on/off item tiles with lock badges, plus filtering and scrolling.
-- `PriorityIcons`: a priority list of icon tiles. Drag to reorder, click to switch one off.
+- `PriorityIcons`: a priority list of icon tiles. Drag to reorder, click to switch one off. `columns: 0` wraps to
+  the width it's given; `reorder: false` makes it a plain on/off list.
 - `DragReorder`: drag panels or rows by a handle to reorder them.
 - `PriorityRow.Make`: the row above a priority list: on/off checkbox, sort dropdown and Reset.
 - `PageFinder<T>`: hands you one of the game's pages when the game builds it (call `Search()` when a character opens); `accept` picks one page when the game reuses a view.
-- `PageButton<T>`: a button that opens your window from a game page, in the look of the game's category buttons, dark green while open. By default it sits left of a category bar (`T`); `Beside`, `Right` and `Text` put it elsewhere.
+- `PageButton<T>`: a button that opens your window from a game page, in the look of the game's category buttons, dark green while open. By default it sits left of a category bar (`T`); `Beside`, `Right` and `Text` put it elsewhere; `Status` adds an On/Off box.
 - `Hidden.Get(obj, name)`: reads one of the game's non-public properties.
 - `Follow`: keeps a control of yours lined up with one of the game's, re-placing it only when that one moves, resizes, shows or redraws.
 
 **The game:** in `Game/`
 - `GameSession.Current`: the open character.
 - `GameBank`: `Quantity`, `IsLocked`, `LockedItems`, `IsFull`, `HasRoomFor`, `Lock`, `Snapshot` / `Gained`
-- `ItemText`: item wording, such as `Count` ("5x Bird Nests") and `List`.
+- `ItemText`: item wording, such as `Count` ("5x Bird Nests"), `List`, `Name` and `Tooltip` (name and bank count).
 - `DropTables`: each reward's chance per open, read from the game's drop tables.
-- `ToolbeltLists`: keeps a skill's toolbelt slots filled by priority, with its settings panel. Meow Farm and Meow Ranch use it.
+- `ToolbeltLists`: keeps a skill's toolbelt Potion and Utility slots filled by priority, with its settings panel
+  (stacked, or side by side with `sideBySide`; `underPotions` adds your own rows). `Watch` tells you when to call
+  `Equip`, which fills the slots and locks the items in the bank. Meow Farm, Meow Ranch and Meow Runecraft use it.
   `ToolbeltLists.EquipFirst` puts the first item you have from a list into one slot (Meow Runecraft's pickaxe).
 - `MainThread.Post(action)`: runs code on the main thread when it's called from a game background thread.
 - `Ids.Local(id)`: an id without its namespace.
@@ -83,6 +91,12 @@ problem's notice once, and again only after `Resolved`.
 `Kit/`. Update it by replacing those files. `KitWindow.Meow.cs` is Meow Core's own addition.
 
 If more than one mod needs some code, put it in Meow Core.
+
+## Building and releasing
+
+With the game closed, `build-all.ps1` in the `mods` folder builds Meow Core and then every mod.
+`package-release.ps1 -Version 1.0.0` then puts the built DLLs, the README and the licences into `release\`.
+The game folder is set once in `Directory.Build.props`: the folder `mods` is in, or pass `/p:GameDir="..."`.
 
 ## Load order
 

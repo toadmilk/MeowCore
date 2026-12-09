@@ -464,7 +464,9 @@ public partial class MeowRanch
     {
         LandSettings s = Land(land);
         RanchingEnclosure enclosure = land.ActiveEnclosure!.CurrentEnclosure;
-        var panel = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(CardWidth, 0) };
+        PanelContainer panel = Ui.CardPanel();
+        panel.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        panel.CustomMinimumSize = new Vector2(CardWidth, 0);
         var box = new VBoxContainer();
         box.AddThemeConstantOverride("separation", 6);
         panel.AddChild(Ui.Indent(box, 8, 6, 8, 8));

@@ -55,8 +55,7 @@ public partial class MeowRunecraft
     void FillToolbelt()
     {
         if (_rc == null) return;
-        foreach (Item item in Toolbelt.Needed()) GameBank.Lock(item);   // so Meow Sell (if installed) leaves them
-        Toolbelt.Equip();
+        Toolbelt.Equip();   // also locks the items it uses
         if (_settings.Runegrafter && _runegrafter != null)
         {
             try { ToolbeltLists.EquipFirst(_rc, ToolSlot, new[] { _runegrafter }, all: true); }
