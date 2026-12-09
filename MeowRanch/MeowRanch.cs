@@ -27,14 +27,14 @@ public partial class MeowRanch : IMod
     // ---------- settings (per character: mods\MeowRanch\settings.json) ----------
     public sealed class Settings
     {
-        public bool Enabled { get; set; } = true;             // Auto ranch: off = nothing is done
+        public bool Enabled { get; set; } = false;            // Auto ranch: off = nothing is done
         public bool ShowNotifications { get; set; } = true;   // the Recent Events notices (an animal not bought: gold floor; can't repair)
         public bool ShowPageToggles { get; set; } = true;     // the pet and repair switches on the ranching page
-        public bool AutoRepair { get; set; } = false;
+        public bool AutoRepair { get; set; } = true;
         public int RepairBelow { get; set; } = 75;   // repair once an enclosure's maintenance drops below this %
-        public bool AutoPet { get; set; } = false;
+        public bool AutoPet { get; set; } = true;
         public ToolbeltSettings Toolbelt { get; set; } = new();   // ranching's toolbelt potion and utility slots
-        public bool AutoBuy { get; set; } = false;            // buying animals (each land has its own Buy too)
+        public bool AutoBuy { get; set; } = true;             // buying animals (each land has its own Buy too)
         public Dictionary<string, LandSettings> Lands { get; set; } = new();   // buying animals, by land
         public List<string> LandOrder { get; set; } = new();  // the enclosures' order in the window (and for buying)
         public long MinGold { get; set; } = 100_000;          // buying animals never takes gold below this
@@ -135,9 +135,9 @@ public partial class MeowRanch : IMod
         _icon = Ui.LoadTexture(_ranching?.IconPath);
         bool fresh = _settings.Toolbelt.Defaults < 1;
         _toolbelt.Opened();
-        if (fresh)   // both lists start off (Auto ranch starts on), sorted by Doubling
+        if (fresh)   // both lists start on (Auto ranch starts off), sorted by Doubling
         {
-            _settings.Toolbelt.PotionsEnabled = false;
+            _settings.Toolbelt.PotionsEnabled = _settings.Toolbelt.UtilityEnabled = true;
             _settings.Toolbelt.PotionPriority = _settings.Toolbelt.UtilityPriority = "doubling";
         }
         Watch();

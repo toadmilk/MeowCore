@@ -111,7 +111,10 @@ public partial class MeowFarm : IMod
         _ctx = ctx;
         _store = new CharacterSettings<Settings>(ctx.Directory);
         ctx.Frame += OnFrame;
-        _page = new PageButton<FarmingCategorySelect>("MeowFarm", () => _icon, () => _win is { Valid: true, Visible: true }, ToggleWindow, ctx.Log);
+        _page = new PageButton<FarmingCategorySelect>("MeowFarm", () => _icon, () => _win is { Valid: true, Visible: true }, ToggleWindow, ctx.Log)
+        {
+            Shown = () => _checkFarm = true,   // the farming page opened: look for plots that need planting by hand
+        };
 
         GameSession.Opened += OnCharacterOpened;
         GameSession.Closed += OnCharacterClosed;
@@ -153,7 +156,7 @@ public partial class MeowFarm : IMod
         _farming = null;
         _categories = new();
         _toolbelt?.Clear();
-        lock (_harvested) _harvested.Clear();
+        _toldEmpty.Clear();
     }
 
     // ================= frame loop =================
@@ -177,38 +180,33 @@ public partial class MeowFarm : IMod
             _checkFarm = false;
             PickSeeds(farm);
             Toolbelt.Equip();
+            EmptyPlotNotices();
         }
-        HarvestNotices();
     }
 
     // ---------- plots that need planting by hand ----------
-    // After a harvest the game's Auto Plant replants straight away (ActiveFarmingPlot.PerformAutoPlant, on the plot's
-    // state change). If it couldn't (couldn't pay for the seed or the Wine), it doesn't try again until the plot
-    // changes state, so a plot with Auto Plant on, an automated seed picked, and still empty a frame later needs one
-    // planting by hand to start up again. Those get a Recent Events notice, one per plot type.
-    readonly List<FarmingPlot> _harvested = new();
+    // The game's Auto Plant only replants straight after a harvest (on the plot's state change). A plot that is empty
+    // anyway (it couldn't pay then, you emptied it, or it was empty when the character loaded) stays empty until it is
+    // planted once by hand. After each pass (character opened, a harvest, seeds reaching the bank, Auto Plant switched),
+    // a plot with Auto Plant on, an automated seed picked, empty and able to plant it now gets a Recent Events notice,
+    // one per plot type. Each plot is told once, until it has been planted again.
+    readonly HashSet<FarmingPlot> _toldEmpty = new();
 
-    void HarvestNotices()
+    void EmptyPlotNotices()
     {
-        List<FarmingPlot> plots;
-        lock (_harvested)
-        {
-            if (_harvested.Count == 0) return;
-            plots = _harvested.ToList();
-            _harvested.Clear();
-        }
-        if (_game == null || !_settings.ShowNotifications) return;
         foreach (ActiveFarmingCategory cat in _categories)
         {
             var numbers = new List<int>();
-            var catPlots = cat.Plots.ToList();
-            for (int i = 0; i < catPlots.Count; i++)
+            int n = 0;
+            foreach (ActiveFarmingPlot plot in cat.Plots)
             {
-                ActiveFarmingPlot plot = catPlots[i];
-                if (!plots.Contains(plot.Plot) || !plot.AutoPlant || !plot.CanPlant) continue;   // replanted, or not automated
-                if (plot.SelectedRecipe?.Recipe is { } seed && HasAutomation(seed)) numbers.Add(i + 1);
+                n++;
+                bool empty = plot.IsPurchased && plot.AutoPlant && plot.CanPlant && !_settings.IgnoredPlots.Contains(plot.Plot.Id)
+                    && plot.SelectedRecipe?.Recipe is { } seed && HasAutomation(seed) && plot.CanPlantSelectedRecipe();
+                if (!empty) { _toldEmpty.Remove(plot.Plot); continue; }   // planted (or not ours): tell again next time
+                if (_toldEmpty.Add(plot.Plot)) numbers.Add(n);
             }
-            if (numbers.Count == 0) continue;
+            if (numbers.Count == 0 || _game == null || !_settings.ShowNotifications) continue;
             string text = numbers.Count == 1
                 ? $"{cat.Data.DisplayName.Text} plot {numbers[0]} needs planting by hand."
                 : $"{cat.Data.DisplayName.Text} plots {string.Join(", ", numbers)} need planting by hand.";
@@ -223,12 +221,7 @@ public partial class MeowFarm : IMod
         _watched = farm;
         void Both() { _checkFarm = true; _checkWine = true; }
         EventHandler<FarmingPlotRecipeEventArgs> recipe = (_, _) => Both();
-        EventHandler<FarmingRecipeHarvestedEventArgs> harvested = (_, e) =>
-        {
-            Both();
-            if (_settings.Enabled && _settings.ShowNotifications)   // only read (and cleared) while auto farm is on
-                lock (_harvested) if (!_harvested.Contains(e.Plot)) _harvested.Add(e.Plot);
-        };
+        EventHandler<FarmingRecipeHarvestedEventArgs> harvested = (_, _) => Both();
         EventHandler<PlotCompostedEventArgs> composted = (_, _) => Both();
         EventHandler<FarmingAutomationEventArgs> paid = (_, _) => Both();
         EventHandler costsChanged = (_, _) => Both();
@@ -430,7 +423,17 @@ public partial class MeowFarm : IMod
     }
 
     // The game lists a plot type's seeds lowest level first; the default priority is highest level first.
-    static IEnumerable<FarmingRecipe> DefaultOrder(ActiveFarmingCategory cat) => Enumerable.Reverse(cat.Recipes);
+    // Compost Bins: Coalmpost third.
+    static IEnumerable<FarmingRecipe> DefaultOrder(ActiveFarmingCategory cat)
+    {
+        List<FarmingRecipe> list = Enumerable.Reverse(cat.Recipes).ToList();
+        if (Ids.Local(cat.Data.Id) == "CompostBins" && list.FirstOrDefault(r => Ids.Local(r.Id) == "Coalmpost") is { } coal)
+        {
+            list.Remove(coal);
+            list.Insert(Math.Min(2, list.Count), coal);
+        }
+        return list;
+    }
 
     static bool IsFlowers(ActiveFarmingCategory cat) =>
         Ids.Local(cat.Data.Id).Contains("Flower", StringComparison.OrdinalIgnoreCase)

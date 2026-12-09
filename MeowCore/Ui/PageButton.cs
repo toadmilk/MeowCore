@@ -54,6 +54,10 @@ public sealed class PageButton<T> where T : Control
     /// Read again on <see cref="Refresh"/>.</summary>
     public Func<(string text, Color color)?>? Status { get; init; }
 
+    /// <summary>Runs when the page is shown: when it is found while visible, and each time it becomes visible.</summary>
+    public Action? Shown { get; init; }
+    T? _shownHooked;
+
     /// <param name="name">The mod's name, for the node name and the log.</param>
     /// <param name="icon">The button's picture.</param>
     /// <param name="isOpen">The mod's window is open.</param>
@@ -103,6 +107,12 @@ public sealed class PageButton<T> where T : Control
 
     void Attach(T select)
     {
+        if (Shown != null && !ReferenceEquals(select, _shownHooked))
+        {
+            _shownHooked = select;   // the page's own visibility event, hooked once per page
+            select.VisibilityChanged += () => { if (GodotObject.IsInstanceValid(select) && select.IsVisibleInTree()) Shown(); };
+            if (select.IsVisibleInTree()) Shown();
+        }
         if (ReferenceEquals(select, _select) && _button != null && GodotObject.IsInstanceValid(_button)) return;
         _select = select;
         if (Looks(select) == null && !_logged) { _logged = true; _log($"{_name} page button: no category buttons in {typeof(T).Name} (game updated?)."); }

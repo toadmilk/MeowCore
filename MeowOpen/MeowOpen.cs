@@ -22,7 +22,7 @@ public class MeowOpen : IMod
     // ---------- settings (per character: mods\MeowOpen\settings.json) ----------
     public sealed class Settings
     {
-        public bool Enabled { get; set; } = true;          // master switch: off = nothing is opened
+        public bool Enabled { get; set; } = false;         // master switch: off = nothing is opened
         public bool KeepOne { get; set; } = true;         // keep one of each opened item (on by default)
         public bool ShowNotifications { get; set; } = true;
         public List<string> Items { get; set; } = new();  // item ids selected for auto open (= "enabled")

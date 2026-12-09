@@ -41,7 +41,7 @@ public partial class MeowRunecraft : IMod
     public sealed class Settings
     {
         public bool Enabled { get; set; } = false;            // Auto runecraft
-        public bool MineEssence { get; set; } = false;        // mine essence when it runs out
+        public bool MineEssence { get; set; } = true;         // mine essence when it runs out
         public bool ShowNotifications { get; set; } = true;   // Recent Events notices: a rune it can't craft, or stopping
         public bool Sync { get; set; } = false;               // ratios from a loadout's spell and imbuement
         public string SyncLoadout { get; set; } = "";         // the loadout's id

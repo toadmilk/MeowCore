@@ -70,7 +70,7 @@ problem's notice once, and again only after `Resolved`.
 - `DragReorder`: drag panels or rows by a handle to reorder them.
 - `PriorityRow.Make`: the row above a priority list: on/off checkbox, sort dropdown and Reset.
 - `PageFinder<T>`: hands you one of the game's pages when the game builds it (call `Search()` when a character opens); `accept` picks one page when the game reuses a view.
-- `PageButton<T>`: a button that opens your window from a game page, in the look of the game's category buttons, dark green while open. By default it sits left of a category bar (`T`); `Beside`, `Right` and `Text` put it elsewhere; `Status` adds an On/Off box.
+- `PageButton<T>`: a button that opens your window from a game page, in the look of the game's category buttons, dark green while open. By default it sits left of a category bar (`T`); `Beside`, `Right` and `Text` put it elsewhere; `Status` adds an On/Off box; `Shown` runs each time the page is shown.
 - `Hidden.Get(obj, name)`: reads one of the game's non-public properties.
 - `Follow`: keeps a control of yours lined up with one of the game's, re-placing it only when that one moves, resizes, shows or redraws.
 
