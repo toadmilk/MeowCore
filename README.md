@@ -1,6 +1,7 @@
 # Meow Core mods for Melvor Idle 2
 
 ![Tested on Melvor Idle 2 v0.11.8](https://img.shields.io/badge/tested%20on%20Melvor%20Idle%202-v0.11.8-6b4f2a)
+[![Nexus Mods](https://img.shields.io/badge/Nexus%20Mods-download-d98f40)](https://www.nexusmods.com/melvoridle2/mods/107)
 
 Quality-of-life automation for Melvor Idle 2: separate, highly customisable mods, so you automate as much or as little as you like.
 
@@ -54,7 +55,7 @@ Tested on Melvor Idle 2 v0.11.8 with Astrolabe Loader 0.5.8 and Melvor Mod Loade
 
 ## Installing
 
-1. Download the zip from the [latest release](https://github.com/toadmilk/MeowCore/releases/latest).
+1. Download the zip from [Nexus Mods](https://www.nexusmods.com/melvoridle2/mods/107) or the [latest release](https://github.com/toadmilk/MeowCore/releases/latest).
 2. Unzip it into `Melvor Idle 2\mods`, so you get `mods\MeowCore`, `mods\MeowFarm` and so on.
 3. Start the game.
 
@@ -63,7 +64,7 @@ To update, unzip the new release over the old one. Don't delete the folders firs
 
 ## Enjoying the mods?
 
-⭐ If they save you some clicks, please star the repo and chuck me a follow.
+⭐ If they save you some clicks, please star the repo, endorse it on Nexus Mods and chuck me a follow.
 
 ## Feedback and contributing
 
