@@ -91,6 +91,7 @@ public partial class MeowRunecraft : IMod
         ctx.Frame += OnFrame;
         GameSession.Opened += OnCharacterOpened;
         GameSession.Closed += OnCharacterClosed;
+        GameSession.OfflineTick += OfflineTick;
         // right of the chosen category's name above the recipes, in the look of the category buttons
         _page = new PageButton<CraftingRecipeSelect>("MeowRunecraft", () => _icon, () => _win is { Valid: true, Visible: true },
             () => Ui.Toggle(_win, ShowWindow), ctx.Log)
@@ -147,7 +148,7 @@ public partial class MeowRunecraft : IMod
         _current = _active ? _rc!.Action.CreatingRecipe : null;
         _check = _active;
         _checkAurora = true;
-        _page?.Refresh();   // On / Off
+        RefreshPage();   // On / Off
     }
 
     void OnCharacterClosed(Game game)
@@ -230,7 +231,22 @@ public partial class MeowRunecraft : IMod
     {
         if (_game == null || _rc == null || GameAccess.IsComputingOffline) return;   // flags kept until offline catch-up ends
         if (_resync) { _resync = false; Sync(); }
-        if (_checkTools && _win is not { Valid: true, Visible: true })   // waits while the settings are being changed
+        Work(settingsOpen: _win is { Valid: true, Visible: true });
+    }
+
+    // During the game's offline catch-up: the same, on the game's thread, at each tick. Bank changes reach Meow Core
+    // only once the catch-up ends, so while mining essence the count is read here.
+    void OfflineTick(Game game)
+    {
+        if (_rc == null) return;
+        if (_active && _isMining && _mineItem != null && GameBank.Quantity(_mineItem) >= MineUntil) _check = true;
+        Work(settingsOpen: false);
+    }
+
+    // Acts on the flags the game's events set. While the window is open, the toolbelt waits for it to close.
+    void Work(bool settingsOpen)
+    {
+        if (_checkTools && !settingsOpen)
         {
             _checkTools = false;
             if (_settings.Enabled) FillToolbelt();
@@ -243,7 +259,7 @@ public partial class MeowRunecraft : IMod
             // out of what the rune needs: pick another (or mine); stopped while it could go on: you stopped it
             if (_active && !_isMining)
             {
-                if (_current != null && _rc.Action.CanCreateRecipe(_current)) End();
+                if (_current != null && _rc?.Action.CanCreateRecipe(_current) == true) End();
                 else _check = true;
             }
         }
@@ -267,7 +283,7 @@ public partial class MeowRunecraft : IMod
             _check = _active;
             _checkAurora = true;
             _warned.Clear();
-            _page?.Refresh();   // On / Off
+            RefreshPage();   // On / Off
         }
         if (_checkAurora) { _checkAurora = false; FollowAurora(); }
 
@@ -278,12 +294,19 @@ public partial class MeowRunecraft : IMod
         catch (Exception ex) { _ctx.Log($"Runecrafting failed: {ex.Message}"); End(); }
     }
 
+    // The page button's On / Off (after the offline catch-up, when it comes from the game's thread).
+    void RefreshPage()
+    {
+        if (MainThread.IsCurrent) _page?.Refresh();
+        else MainThread.Post(() => _page?.Refresh());
+    }
+
     void End()
     {
         _active = _isMining = false;
         _current = null;
         _mineItem = null;
-        _page?.Refresh();   // On / Off
+        RefreshPage();   // On / Off
     }
 
     // ---------- Use auroras ----------

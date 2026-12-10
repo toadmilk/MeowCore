@@ -36,8 +36,10 @@ public partial class MeowFarm : IMod
     {
         public bool Enabled { get; set; } = false;                                   // master switch: off = nothing is changed
         public bool ShowNotifications { get; set; } = true;                          // the Recent Events notices
+        public bool WorkOffline { get; set; } = true;                                // also during the game's offline catch-up
         public bool AutoBuyWine { get; set; } = false; 
         public int WineKeep { get; set; } = 1000;                                    // buy Wine when the bank has fewer than this
+        public bool SyncWine { get; set; } = true;                                   // keep = a day's estimated use plus a quarter
         public long WineMinGold { get; set; } = 100_000;
         public int GoldDefaults { get; set; } = 0;   // 1: the old 1,000,000 GP floor default was moved to 100,000                                     // never let buying Wine take gold below this
         public Dictionary<string, CategorySettings> Farming { get; set; } = new();   // by farming category id
@@ -100,9 +102,10 @@ public partial class MeowFarm : IMod
     // ui
     IWin? _win;
     BaseButton? _wineCheck;
+    BaseButton? _wineSync;
     SpinBox? _wineKeep;
     SpinBox? _wineFloor;
-    BaseButton? _master, _notifyCheck;
+    BaseButton? _master, _notifyCheck, _offlineCheck;
     GridContainer? _panels;
     List<ActiveFarmingCategory> _categories = new();
 
@@ -118,6 +121,8 @@ public partial class MeowFarm : IMod
 
         GameSession.Opened += OnCharacterOpened;
         GameSession.Closed += OnCharacterClosed;
+        GameSession.OfflineTick += OfflineTick;
+        GameSession.OfflineEnded += _ => _checkFarm = _checkWine = _checkLocks = true;   // notices and locks wait for this
 
         MeowcoreApi.RegisterFeature("meowfarm", Title, "Picks seeds, compost and toolbelt items.",
             icon: () => _icon,
@@ -143,6 +148,7 @@ public partial class MeowFarm : IMod
         _boughtPlots = BoughtPlots();
         ToolbeltOpened();
         Watch();
+        _checkFarm = _checkWine = true;   // whatever is already due (during the offline catch-up when it is on)
         MillOpened();
         _page?.Search();   // the farming page may already be there
     }
@@ -183,6 +189,25 @@ public partial class MeowFarm : IMod
             PickSeeds(farm);
             Toolbelt.Equip();
             EmptyPlotNotices();
+        }
+    }
+
+    // During the game's offline catch-up (Work while offline on): the same work, on the game's thread, at the tick
+    // after one of the game's events asked for it. Notices and locks wait until it ends. The mill likewise.
+    void OfflineTick(Game game)
+    {
+        MillOfflineTick();   // the mill has its own switches
+        if (!_settings.Enabled || !_settings.WorkOffline || _watched is not { } farm) return;
+        if (_checkWine)
+        {
+            _checkWine = false;
+            if (_settings.AutoBuyWine) WineResult(farm.Shop, BuyWine(farm.Shop));
+        }
+        if (_checkFarm)
+        {
+            _checkFarm = false;
+            PickSeeds(farm);
+            Toolbelt.Equip();
         }
     }
 
@@ -296,6 +321,23 @@ public partial class MeowFarm : IMod
 
     // ================= Wine for the game's automation =================
 
+    // How much Wine to keep: with Sync on, a day of the game's estimated use on every plot plus 25%, rounded up to 50.
+    int WineTarget() => _settings.SyncWine ? SyncedWineKeep() : _settings.WineKeep;
+
+    int SyncedWineKeep()
+    {
+        double perDay = _categories.Sum(c => c.Plots.Sum(WinePerDay));
+        return (int)Math.Min(1_000_000, Math.Ceiling(perDay * 1.25 / 50) * 50);
+    }
+
+    // The keep box shows the synced amount (and can't be typed in) while Sync is on.
+    void ShowWineKeep()
+    {
+        if (_wineKeep == null || !GodotObject.IsInstanceValid(_wineKeep)) return;
+        _wineKeep.SetValueNoSignal(WineTarget());
+        _wineKeep.Editable = !_settings.SyncWine;
+    }
+
     // The shop's Wine purchase (100 GP for 1 Wine in the game's data).
     static ShopPurchase? WinePurchase(ShopComponent shop) => shop.Purchases.FirstOrDefault(p =>
         Ids.Local(p.Id) == "Wine" && p.Provides?.Items.Count == 1 && Ids.Local(p.Provides.Items[0].Item.Id) == "Wine");
@@ -307,7 +349,7 @@ public partial class MeowFarm : IMod
         if (WinePurchase(shop) is not { } wine) return null;
         int have = GameBank.Quantity(wine.Provides.Items[0].Item);
         int perBuy = Math.Max(1, wine.Provides.Items[0].Quantity);
-        int want = (_settings.WineKeep - have + perBuy - 1) / perBuy;
+        int want = (WineTarget() - have + perBuy - 1) / perBuy;
         if (want <= 0) return null;
         if (!wine.Requirements.AreMet) return "not unlocked";   // its Buy button is disabled too
         int wanted = want;
@@ -327,11 +369,19 @@ public partial class MeowFarm : IMod
             int capped = shop.CapPurchaseQuantity(wine, want);
             if (capped < want) { want = capped; reason ??= "shop limit"; }
             if (want <= 0) return reason ?? "shop limit";
+            var currency = wine.Costs.Currencies.FirstOrDefault(c => c.Quantity > 0)?.Currency;
+            long before = currency != null ? shop.Wallet.GetQuantity(currency) : 0;
             InventoryWalletTransactionResult result = shop.ProcessPurchase(wine, want);
             if (result != InventoryWalletTransactionResult.Success)
             {
                 _ctx.Log($"Could not buy Wine: {result}");
                 return "purchase failed";
+            }
+            if (want * perBuy > 10 && _settings.ShowNotifications && _game != null)   // a big top-up: say what it cost
+            {
+                Item item = wine.Provides.Items[0].Item;
+                string cost = currency == null ? "" : $" for {RecentEvents.Icon(currency.Icon)}[b]{before - shop.Wallet.GetQuantity(currency):N0}[/b]";
+                RecentEvents.Post(_game, Title, $"Bought {RecentEvents.ItemIcon(item)}{RecentEvents.Count(item, (long)want * perBuy)}{cost}.", item.Icon, log: _ctx.Log);
             }
             return want < wanted ? reason : null;
         }
@@ -680,7 +730,8 @@ public partial class MeowFarm : IMod
         if (_master != null && GodotObject.IsInstanceValid(_master)) _master.SetPressedNoSignal(_settings.Enabled);
         if (_wineCheck != null && GodotObject.IsInstanceValid(_wineCheck)) _wineCheck.SetPressedNoSignal(_settings.AutoBuyWine);
         if (_notifyCheck != null && GodotObject.IsInstanceValid(_notifyCheck)) _notifyCheck.SetPressedNoSignal(_settings.ShowNotifications);
-        if (_wineKeep != null && GodotObject.IsInstanceValid(_wineKeep)) _wineKeep.SetValueNoSignal(_settings.WineKeep);
+        if (_offlineCheck != null && GodotObject.IsInstanceValid(_offlineCheck)) _offlineCheck.SetPressedNoSignal(_settings.WorkOffline);
+        if (_wineSync != null && GodotObject.IsInstanceValid(_wineSync)) _wineSync.SetPressedNoSignal(_settings.SyncWine);
         if (_wineFloor != null && GodotObject.IsInstanceValid(_wineFloor)) _wineFloor.SetValueNoSignal(_settings.WineMinGold);
         BuildPanels();
         MeowcoreApi.CloseMenu();
@@ -705,6 +756,10 @@ public partial class MeowFarm : IMod
         _notifyCheck = Ui.Check("Show notifications", _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); });
         _notifyCheck.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
         top.AddChild(_notifyCheck);
+        _offlineCheck = Ui.Check("Work while offline", _settings.WorkOffline, v => { _settings.WorkOffline = v; SaveSettings(); });
+        _offlineCheck.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
+        _offlineCheck.TooltipText = "Keeps working while the game catches up on time you were away. Off: waits until it's done.";
+        top.AddChild(_offlineCheck);
 
         // Wine pays for the game's automation: keep some in the bank, bought from the shop
         _wineCheck = Ui.Check("Auto buy Wine", _settings.AutoBuyWine, v => { _settings.AutoBuyWine = v; SaveSettings(); });
@@ -719,6 +774,10 @@ public partial class MeowFarm : IMod
         _wineKeep.CustomMinimumSize = new Vector2(96, 0);
         _wineKeep.ValueChanged += v => { _settings.WineKeep = Math.Max(0, (int)v); SaveSettings(); };
         keepRow.AddChild(_wineKeep);
+        _wineSync = Ui.Check("Sync", _settings.SyncWine, v => { _settings.SyncWine = v; SaveSettings(); ShowWineKeep(); });
+        _wineSync.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
+        _wineSync.TooltipText = "Keep a day's estimated Wine use for all plots, plus a quarter.";
+        keepRow.AddChild(_wineSync);
         keepRow.AddChild(new Label { Text = "don't go below", VerticalAlignment = VerticalAlignment.Center });
         _wineFloor = Ui.Number(0, 1_000_000_000_000, _settings.WineMinGold);
         _wineFloor.Suffix = "GP";
@@ -761,6 +820,7 @@ public partial class MeowFarm : IMod
         if (_categories.Count == 0) _panels.AddChild(Ui.Dim("Farming isn't available on this character."));
         foreach (ActiveFarmingCategory cat in _categories) _panels.AddChild(Panel(cat));
         if (Toolbelt.Items.Any()) _panels.AddChild(Toolbelt.Panel(SaveSettings, BuildPanels, IconColumns, IconSize));
+        ShowWineKeep();   // the panels' Wine estimates may have changed
         UpdateDim();
     }
 

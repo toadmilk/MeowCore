@@ -27,7 +27,7 @@ They only do what you could do by hand, through the game's own buttons and rules
 
 ### Meow Farm
 
-`MeowFarm/`: Picks seeds, compost and toolbelt items for you by priority, and switches the game's farming automations per plot type. Seeds are only picked for plots with the game's Auto Plant on, and compost for plots with Auto Compost on. Also keeps Wine stocked, locks the items it uses and runs the Grain Mill. It never plants, harvests or composts itself.
+`MeowFarm/`: Picks seeds, compost and toolbelt items for you by priority, and switches the game's farming automations per plot type. Seeds are only picked for plots with the game's Auto Plant on, and compost for plots with Auto Compost on. Also keeps Wine stocked, locks the items it uses and runs the Grain Mill. It never plants, harvests or composts itself. Keeps working during the game's offline catch-up (Work while offline).
 
 <img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meow-farm.png" alt="Meow Farm" width="900">
 
@@ -39,13 +39,13 @@ They only do what you could do by hand, through the game's own buttons and rules
 
 ### Meow Ranch
 
-`MeowRanch/`: Repairs enclosures and pets animals, refills an enclosure by your priority when an animal dies (keeping a gold floor), feeds the treats you allow while you have enough, and keeps the ranching toolbelt filled.
+`MeowRanch/`: Repairs enclosures and pets animals, refills an enclosure by your priority when an animal dies (keeping a gold floor), feeds the treats you allow while you have enough, and keeps the ranching toolbelt filled. Keeps working during the game's offline catch-up (Work while offline).
 
 <img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meow-ranch.png" alt="Meow Ranch" width="900">
 
 ### Meow Runecraft
 
-`MeowRunecraft/`: Once you craft a rune, keeps crafting runes at the ratios you set, using rune packs when they give more. Can take the ratios from a loadout's spell and imbuement, mine essence when it runs out, and keep the toolbelt's potion, utility and tool slots filled.
+`MeowRunecraft/`: Once you craft a rune, keeps crafting runes at the ratios you set, using rune packs when they give more. Can take the ratios from a loadout's spell and imbuement, mine essence when it runs out, and keep the toolbelt's potion, utility and tool slots filled. Keeps going during the game's offline catch-up.
 
 <img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meow-runecraft.png" alt="Meow Runecraft" width="600">
 

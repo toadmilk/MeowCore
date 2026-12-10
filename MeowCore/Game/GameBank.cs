@@ -106,6 +106,9 @@ public static class GameBank
     static EventHandler<ItemQuantityChangedEventArgs>? s_onQuantity;
     static EventHandler<StacksChangedArgs>? s_onStacks;
     static readonly Dictionary<IReadonlyItemStack, EventHandler<LockChangedArgs>> s_watched = new(ReferenceEqualityComparer.Instance);
+    // during the offline catch-up: each item gained once, and whether the stacks changed, passed on when it ends
+    static readonly HashSet<Item> s_offlineGained = new(ReferenceEqualityComparer.Instance);
+    static volatile bool s_offlineStacks;
 
     internal static void Attach(Game game)
     {
@@ -117,13 +120,27 @@ public static class GameBank
         {
             if (args.QuantityChange <= 0 || ItemGained == null) return;
             Item item = args.Item;
+            if (GameSession.Offline) { lock (s_offlineGained) s_offlineGained.Add(item); return; }
             MainThread.Post(() => ItemGained?.Invoke(item));
         };
         Entity.Inventory.ItemQuantityChanged += s_onQuantity;
 
-        s_onStacks = (_, _) => MainThread.Post(() => { WatchStacks(); StacksChanged?.Invoke(); });
+        s_onStacks = (_, _) =>
+        {
+            if (GameSession.Offline) { s_offlineStacks = true; return; }
+            MainThread.Post(() => { WatchStacks(); StacksChanged?.Invoke(); });
+        };
         Entity.Inventory.StacksChanged += s_onStacks;
         WatchStacks();
+    }
+
+    // The offline catch-up ended (main thread): what it gained and changed, once each.
+    internal static void OfflineDone()
+    {
+        List<Item> gained;
+        lock (s_offlineGained) { gained = s_offlineGained.ToList(); s_offlineGained.Clear(); }
+        foreach (Item item in gained) MainThread.Post(() => ItemGained?.Invoke(item));
+        if (s_offlineStacks) { s_offlineStacks = false; MainThread.Post(() => { WatchStacks(); StacksChanged?.Invoke(); }); }
     }
 
     internal static void Detach()
@@ -137,6 +154,8 @@ public static class GameBank
         s_watched.Clear();
         s_onQuantity = null;
         s_onStacks = null;
+        lock (s_offlineGained) s_offlineGained.Clear();
+        s_offlineStacks = false;
         Entity = null;
     }
 

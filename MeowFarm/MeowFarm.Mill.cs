@@ -28,12 +28,13 @@ public partial class MeowFarm
 {
     public sealed class MillSettings
     {
-        public bool KeepFed { get; set; } = false;          // ...deposit crops into the mill's stored goods
+        public bool KeepFed { get; set; } = true;           // ...deposit crops into the mill's stored goods
         public int BankKeep { get; set; } = 0;              // ...leaving this many of each in the bank
         public List<string> FedOff { get; set; } = new() { "MelvorBase:Corn", "MelvorBase:Flax" };   // ...but not these crops (item ids; Corn and Flax are only for Fine Grain)
         public bool Enabled { get; set; } = false;          // auto mill: keep it running, plus the options below
-        public bool Switch { get; set; } = false;           // switch product by priority
-        public string Priority { get; set; } = PriorityCustom;
+        public bool WorkOffline { get; set; } = true;       // also during the game's offline catch-up
+        public bool Switch { get; set; } = true;            // switch product by priority
+        public string Priority { get; set; } = PriorityLowest;
         public List<string> Order { get; set; } = new();    // mill recipe ids, first = most wanted
         public List<string> Disabled { get; set; } = new(); // products never switched to
         public int Defaults { get; set; } = 0;              // which default orders have been applied
@@ -67,9 +68,8 @@ public partial class MeowFarm
         _mill.IsActiveChanged += _millActiveHandler;
         _mill.SelectedRecipeChanged += _millRecipeHandler;
         _millCheck = true;                                       // whatever is already due
-        // Offline progress for a character being loaded runs before mods see it (mod frames are paused while the
-        // game computes it, and the character only counts as open after), so its Mill Farm harvests were never
-        // heard. Treat loading as a harvest: top the stored goods up once from what the night brought in.
+        // Treat loading as a harvest: top the stored goods up once from what is in the bank (during the offline
+        // catch-up when Work while offline is on, otherwise once it ends).
         _millHarvested = true;
         _millFinder ??= new PageFinder<GrainMillView>(MillAttach);
         _millFollow ??= new Follow(MillPlace);
@@ -107,9 +107,20 @@ public partial class MeowFarm
     // setting changed: nothing is polled.
     void MillFrame()
     {
+        if (!GameAccess.IsComputingOffline) MillRun();   // flags kept for after offline progress
+    }
+
+    // During the game's offline catch-up (the mill's Work while offline on): the same, on the game's thread.
+    void MillOfflineTick()
+    {
+        if (_settings.Mill.WorkOffline) MillRun();
+    }
+
+    void MillRun()
+    {
         bool produced = _millProduced, harvested = _millHarvested;
         if (!produced && !harvested && !_millCheck) return;
-        if (_mill is not { } mill || GameAccess.IsComputingOffline) return;   // flags kept for after offline progress
+        if (_mill is not { } mill) return;
         _millProduced = false;
         _millHarvested = false;
         _millCheck = false;
@@ -295,6 +306,9 @@ public partial class MeowFarm
         box.AddChild(options);
         Dim();
         box = options;
+        BaseButton offline = Ui.Check("Work while offline", s.WorkOffline, v => { s.WorkOffline = v; SaveSettings(); });
+        offline.TooltipText = "Keeps working while the game catches up on time you were away. Off: waits until it's done.";
+        box.AddChild(offline);
 
         // Deposit
         BaseButton fed = Ui.Check("Keep stored goods topped up", s.KeepFed, v => { s.KeepFed = v; SaveSettings(); });

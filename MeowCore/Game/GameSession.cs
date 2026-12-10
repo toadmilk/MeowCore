@@ -1,6 +1,8 @@
 using System;
 using GamesByMalcs.Melvor2;
+using GamesByMalcs.Melvor2.Entities.CharacterStatistics;   // the per-tick event
 using GamesByMalcs.Melvor2.GameMenus;   // GameView
+using GamesByMalcs.Melvor2.OfflineProgress;   // OfflineView
 using Godot;
 using MelvorModLoader;
 
@@ -33,6 +35,29 @@ public static class GameSession
     static bool s_hooked;
     static Main? s_main;
     static Game? s_waiting;                  // a game whose save is still loading: its SaveLoaded is hooked
+    static bool s_unseen;                    // the character changed outside a frame (offline start): MeowCore not told yet
+    static OfflineView? s_offlineView;
+    static CharacterStatisticsComponent? s_ticks;
+    static volatile bool s_offline;
+
+    /// <summary>True while the game catches up offline time ("Loading Offline Progress..."), from just before its
+    /// first tick to just after its last. The game then runs on a thread of its own, game events you subscribed to
+    /// are raised there, and ctx.Frame stops. See <see cref="OfflineTick"/>.</summary>
+    public static bool Offline => s_offline;
+
+    /// <summary>
+    /// Raised once per game tick during the offline catch-up, on the game's own thread, between the game's own
+    /// steps. The place to act on what your game-event handlers noted, with the game's own methods, the same as
+    /// ctx.Frame does online. No user-interface calls here (Recent Events entries are held until it ends). A
+    /// handler that throws is removed.
+    /// <code>
+    /// GameSession.OfflineTick += game => { if (_due) { _due = false; DoTheWork(); } };
+    /// </code>
+    /// </summary>
+    public static event Action<Game>? OfflineTick;
+
+    /// <summary>The offline catch-up ended (main thread); frames run again.</summary>
+    public static event Action<Game>? OfflineEnded;
 
     // Called by MeowCore once: hook the game's signals.
     internal static void Hook()
@@ -40,13 +65,68 @@ public static class GameSession
         if (s_hooked) return;
         s_hooked = true;
         SceneTree tree = Ui.Tree;
+        MainThread.Init();
         tree.NodeAdded += n =>
         {
             if (n is GameView) s_changed = true;
             else if (n is Main main) HookMain(main);
+            else if (n is OfflineView view) HookOffline(view);
         };
         tree.NodeRemoved += n => { if (n is GameView) s_changed = true; };
         if (GameAccess.FindNode<Main>(tree.Root) is { } existing) HookMain(existing);
+        if (GameAccess.FindNode<OfflineView>(tree.Root) is { } offline) HookOffline(offline);
+    }
+
+    // The game shows its "Loading Offline Progress" screen on the main thread just before it pauses and starts
+    // ticking on its own thread, and hides it once that is done. A character whose save just loaded is opened
+    // here (mods are told and watch the game's events), so the mods can work during the catch-up.
+    static void HookOffline(OfflineView view)
+    {
+        if (ReferenceEquals(view, s_offlineView)) return;
+        s_offlineView = view;
+        view.VisibilityChanged += () =>
+        {
+            if (!GodotObject.IsInstanceValid(view) || view.Visible == s_offline) return;
+            if (view.Visible) OfflineStarting();
+            else OfflineDone();
+        };
+    }
+
+    static void OfflineStarting()
+    {
+        s_changed = true;
+        if (Look()) s_unseen = true;   // MeowCore's next frame does the rest of its upkeep
+        if (Current is not Game game) return;
+        try
+        {
+            s_ticks = game.CharacterStatistics.Statistics;
+            s_ticks.Ticked += TickedHandler;
+        }
+        catch (Exception ex) { MeowcoreApi.Log($"Could not follow the offline catch-up: {ex.GetBaseException().Message}"); s_ticks = null; }
+        s_offline = true;
+    }
+
+    static void OfflineDone()
+    {
+        s_offline = false;
+        if (s_ticks != null) s_ticks.Ticked -= TickedHandler;
+        s_ticks = null;
+        GameBank.OfflineDone();
+        if (Current is Game game) Raise(OfflineEnded, game, "offline ended");
+    }
+
+    static void TickedHandler(object? sender, TickedEventArgs e)
+    {
+        if (!s_offline || Current is not Game game || OfflineTick is not { } handlers) return;
+        foreach (Action<Game> h in handlers.GetInvocationList())
+        {
+            try { h(game); }
+            catch (Exception ex)
+            {
+                OfflineTick -= h;   // once, not every tick
+                MeowcoreApi.Log($"An offline handler failed and was removed: {ex.GetBaseException().Message}");
+            }
+        }
     }
 
     static void HookMain(Main main)
@@ -61,6 +141,14 @@ public static class GameSession
 
     // Called by MeowCore every frame (a flag check unless a signal came). Returns true when the open character changed.
     internal static bool Update()
+    {
+        bool changed = Look();
+        if (!s_unseen) return changed;
+        s_unseen = false;
+        return true;
+    }
+
+    static bool Look()
     {
         if (!s_changed) return false;
         s_changed = false;

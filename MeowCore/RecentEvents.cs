@@ -38,6 +38,11 @@ public static class RecentEvents
     public static bool Post(Game game, string title, string text, Texture2D? icon = null,
                             IEnumerable<(Item item, long qty)>? items = null, int more = 0, Action<string>? log = null)
     {
+        if (!MainThread.IsCurrent)   // the game's thread (offline catch-up): shown once it ends
+        {
+            MainThread.Post(() => Post(game, title, text, icon, items, more, log));
+            return true;
+        }
         MeowcoreApi.NoteEventSource(title);
         try
         {

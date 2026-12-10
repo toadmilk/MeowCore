@@ -15,6 +15,14 @@ namespace Meowcore;
 public static class MainThread
 {
     static readonly ConcurrentQueue<Action> s_queue = new();
+    static int s_id = -1;
+
+    /// <summary>True on the game's main thread. False on the game's own thread while it catches up offline time
+    /// (see <see cref="GameSession.Offline"/>): no user-interface calls there.</summary>
+    public static bool IsCurrent => Environment.CurrentManagedThreadId == s_id;
+
+    // Called by MeowCore once, on the main thread.
+    internal static void Init() => s_id = Environment.CurrentManagedThreadId;
 
     /// <summary>Run <paramref name="action"/> at MeowCore's next frame, on the main thread. Safe from any thread.</summary>
     public static void Post(Action action) => s_queue.Enqueue(action);

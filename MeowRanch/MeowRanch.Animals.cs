@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using GamesByMalcs.Melvor2.Components.CurrencyWallets;   // CurrencyQuantityChangedEventArgs
 using GamesByMalcs.Melvor2.Core.CostTracking;        // CostTracker
+using GamesByMalcs.Melvor2.Data.Currencies;          // Currency
 using GamesByMalcs.Melvor2.Data.Items;               // Item
 using GamesByMalcs.Melvor2.Entities.Ranching;
 using Godot;
@@ -62,6 +63,17 @@ public partial class MeowRanch
     EventHandler<CurrencyQuantityChangedEventArgs>? _goldHandler;
     EventHandler? _treatsFedHandler;
     EventHandler<EventArgs>? _countHandler;
+    EventHandler<RanchingAnimalAddedEventArgs>? _addedHandler;
+
+    // Animals bought since the last frame (or tick, offline), by enclosure, by Meow Ranch or the game's Auto buy.
+    sealed class Bought
+    {
+        public readonly Dictionary<RanchingAnimal, int> Animals = new();
+        public long Gold;
+        public Currency? Currency;
+    }
+    readonly Dictionary<ActiveRanchingEnclosure, Bought> _bought = new();
+    volatile bool _anyBought;
 
     LandSettings Land(ActiveRanchingLand land)
     {
@@ -102,6 +114,8 @@ public partial class MeowRanch
         ranch.TreatTimer.Fired += _treatsFedHandler;
         _countHandler = (_, _) => _checkTreats = true;       // animals added or gone: a feeding uses a different amount
         ranch.AnimalCountUpdated += _countHandler;
+        _addedHandler = (_, e) => { if (!e.Bred) NoteBought(e); };
+        ranch.AnimalAddedToEnclosure += _addedHandler;
         GameBank.ItemGained += TreatGained;                  // stocks went up
         _syncAutoBuy = _checkTreats = true;
     }
@@ -112,7 +126,9 @@ public partial class MeowRanch
         if (_goldHandler != null) ranch.Wallet.CurrencyQuantityChanged -= _goldHandler;
         if (_treatsFedHandler != null) ranch.TreatTimer.Fired -= _treatsFedHandler;
         if (_countHandler != null) ranch.AnimalCountUpdated -= _countHandler;
+        if (_addedHandler != null) ranch.AnimalAddedToEnclosure -= _addedHandler;
         GameBank.ItemGained -= TreatGained;
+        _addedHandler = null;
         _removedHandler = null;
         _goldHandler = null;
         _treatsFedHandler = null;
@@ -126,7 +142,7 @@ public partial class MeowRanch
             && Lands(r).Any(l => l.ActiveEnclosure!.ActiveAnimals.Any(a => a.Recipe.Treats.Any(t => t.Item == i)));
     }
 
-    // Every frame (when Auto ranch is on): buy after a death, the Auto buy checkboxes and treats, each only after a game event.
+    // Every frame or offline tick (when Auto ranch is on): buy after a death, the Auto buy checkboxes and treats, each only after a game event.
     void TickAnimals(RanchingPassiveComponent ranch)
     {
         if (_animalDied)
@@ -209,6 +225,43 @@ public partial class MeowRanch
                 }
                 if (!enclosure.AddNewAnimal(pick, false)) break;
             }
+        }
+    }
+
+    void NoteBought(RanchingAnimalAddedEventArgs e)
+    {
+        if (e.ActiveAnimal is not { } animal) return;
+        lock (_bought)
+        {
+            if (!_bought.TryGetValue(animal.Enclosure, out Bought? b)) _bought[animal.Enclosure] = b = new Bought();
+            b.Animals[animal.Recipe] = b.Animals.GetValueOrDefault(animal.Recipe) + 1;
+            foreach (var c in e.Transaction?.Currencies?.Removals ?? Array.Empty<CurrencyQuantity>())
+            {
+                b.Gold += c.Quantity;
+                b.Currency ??= c.Currency;
+            }
+        }
+        _anyBought = true;
+    }
+
+    // A Recent Events notice when more than one animal went into an enclosure at once (a fill, not one replacing a death).
+    void BoughtNotices()
+    {
+        if (!_anyBought) return;
+        _anyBought = false;
+        List<Bought> fills;
+        lock (_bought)
+        {
+            fills = _bought.Values.Where(b => b.Animals.Values.Sum() > 1).ToList();
+            _bought.Clear();
+        }
+        if (!_settings.ShowNotifications || _game == null) return;
+        foreach (Bought b in fills)
+        {
+            string list = string.Join(", ", b.Animals.Select(a =>
+                $"{RecentEvents.Icon(a.Key.Icon)}[b]{a.Value:N0}x[/b] {RecentEvents.Escape(a.Value == 1 ? a.Key.DisplayName.Singular : a.Key.DisplayName.Plural)}"));
+            string cost = b.Currency == null || b.Gold <= 0 ? "" : $" for {RecentEvents.Icon(b.Currency.Icon)}[b]{b.Gold:N0}[/b]";
+            RecentEvents.Post(_game, Title, $"Bought {list}{cost}.", b.Animals.Keys.First().Icon, log: _ctx.Log);
         }
     }
 
@@ -320,7 +373,7 @@ public partial class MeowRanch
                 : isOn;   // Use treats off: left as it is
             if (on != isOn) { ranch.ToggleTreat(treat); changed.Add(treat); }
         }
-        if (changed.Count > 0) ShowTreats(ranch, changed);
+        if (changed.Count > 0 && MainThread.IsCurrent) ShowTreats(ranch, changed);   // not on the game's thread (offline catch-up): no page is shown then
     }
 
     // The ranching page's Treats list (if it's open) only redraws a treat's icon when its own button is pressed.

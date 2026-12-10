@@ -30,6 +30,7 @@ public partial class MeowRanch : IMod
         public bool Enabled { get; set; } = false;            // Auto ranch: off = nothing is done
         public bool ShowNotifications { get; set; } = true;   // the Recent Events notices (an animal not bought: gold floor; can't repair)
         public bool ShowPageToggles { get; set; } = true;     // the pet and repair switches on the ranching page
+        public bool WorkOffline { get; set; } = true;         // also during the game's offline catch-up
         public bool AutoRepair { get; set; } = true;
         public int RepairBelow { get; set; } = 75;   // repair once an enclosure's maintenance drops below this %
         public bool AutoPet { get; set; } = true;
@@ -105,6 +106,7 @@ public partial class MeowRanch : IMod
 
         GameSession.Opened += OnCharacterOpened;
         GameSession.Closed += OnCharacterClosed;
+        GameSession.OfflineTick += OfflineTick;
 
         MeowcoreApi.RegisterFeature("meowranch", Title, "Repairs enclosures, pets and buys animals, and feeds treats.",
             icon: () => _icon,
@@ -189,15 +191,26 @@ public partial class MeowRanch : IMod
     // Runs every frame, but only acts on flags the game's events set; otherwise it returns straight away.
     void OnFrame()
     {
-        if (_game != null && _settings.Enabled && _watched != null && !GameAccess.IsComputingOffline
-            && _win is not { Valid: true, Visible: true })   // waits while the settings are being changed
-            TickAnimals(_watched);
-        if ((!_checkPet && !_checkRepair && !_checkTools) || _game == null || GameAccess.IsComputingOffline) return;   // flags kept until offline catch-up ends
-        if (_watched is not { } ranch) return;
+        BoughtNotices();
+        if (_game == null || GameAccess.IsComputingOffline || _watched is not { } ranch) return;   // flags kept until offline catch-up ends
+        Work(ranch, settingsOpen: _win is { Valid: true, Visible: true });
+    }
+
+    // During the game's offline catch-up: the same, on the game's thread, at each tick (Work while offline on).
+    void OfflineTick(Game game)
+    {
+        BoughtNotices();
+        if (_settings.WorkOffline && _watched is { } ranch) Work(ranch, settingsOpen: false);
+    }
+
+    // Acts on the flags the game's events set. While the window is open, animals and the toolbelt wait for it to close.
+    void Work(RanchingPassiveComponent ranch, bool settingsOpen)
+    {
         if (!_settings.Enabled) { _checkPet = _checkRepair = _checkTools = false; return; }   // Auto ranch off (turning it on saves, which checks again)
+        if (!settingsOpen) TickAnimals(ranch);
         if (_checkPet) { _checkPet = false; if (_settings.AutoPet) TryPet(ranch); }
         if (_checkRepair) { _checkRepair = false; if (_settings.AutoRepair) TryRepair(ranch); }
-        if (_checkTools && _win is not { Valid: true, Visible: true })   // waits while the settings are being changed
+        if (_checkTools && !settingsOpen)
         {
             _checkTools = false;
             _toolbelt.Equip();   // also locks the items it uses
@@ -329,6 +342,9 @@ public partial class MeowRanch : IMod
         }));
         top.AddChild(_checks.Add("Toggles on ranching page", () => _settings.ShowPageToggles, v => { _settings.ShowPageToggles = v; SaveSettings(); }));
         top.AddChild(_checks.Add("Show notifications", () => _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); }));
+        Control offline = _checks.Add("Work while offline", () => _settings.WorkOffline, v => { _settings.WorkOffline = v; SaveSettings(); });
+        offline.TooltipText = "Keeps working while the game catches up on time you were away. Off: waits until it's done.";
+        top.AddChild(offline);
 
         var careRow = new VBoxContainer();
         first.AddChild(careRow);
