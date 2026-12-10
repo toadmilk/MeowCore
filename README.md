@@ -9,7 +9,7 @@ Quality-of-life automation for Melvor Idle 2: separate, highly customisable mods
 
 Sick of opening and selling bird nests? Over pressing the repair enclosure button for the 20th time today? Annoyed at constantly swapping the crop you're growing, or crafting just the right ratios of runes, to the point where you just use melee for fewer kills an hour? Then these are the mods for you.
 
-They take away the tedium, never the challenge. They only do what you could do by hand, through the game's own buttons and rules, so you get no advantage. For example, Meow Farm only picks seeds and compost for plots where you've turned on the game's own Auto Plant and Auto Compost, and skips seeds you haven't unlocked automation for. They're designed to improve the vanilla Melvor Idle 2 experience, not take away from it.
+They only do what you could do by hand, through the game's own buttons and rules, so you get no advantage. For example, Meow Farm only picks seeds and compost for plots where you've turned on the game's own Auto Plant and Auto Compost, and skips seeds you haven't unlocked automation for. They're designed to improve the vanilla Melvor Idle 2 experience, not take away from it.
 
 <img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/thumbnail.png" alt="Let the cat do the chores." width="600">
 
