@@ -41,6 +41,8 @@ public class MeowOpen : IMod
     // items the bank's events flagged (deduplicated), opened in one pass on the next frame; all on the main thread
     readonly HashSet<Item> _pending = new(ReferenceEqualityComparer.Instance);
     readonly Once _once = new();   // problems already reported (bank full)
+    bool _offline;   // opening during the offline catch-up: one notice per item for all of it, when it ends
+    readonly Dictionary<Item, (long qty, Dictionary<Item, long> gained)> _offlineOpened = new(ReferenceEqualityComparer.Instance);
     const string BankFull = "full";
     bool _gridDirty;
 
@@ -78,6 +80,8 @@ public class MeowOpen : IMod
             _gridDirty = true;
             if (!GameBank.IsFull && _once.Resolved(BankFull)) QueueSelected();   // room again: open what waited
         };
+        GameBank.OfflineGained += OfflineGained;
+        GameSession.OfflineEnded += _ => OfflineEnded();
 
         MeowcoreApi.RegisterFeature("meowopen", Title, "Opens chests and other openables.",
             icon: FirstOpenableIcon,
@@ -117,8 +121,30 @@ public class MeowOpen : IMod
         _openables = new();
         _pending.Clear();
         _once.Clear();
+        _offline = false;
+        _offlineOpened.Clear();
         _gridDirty = false;
         _gridGame = null;
+    }
+
+    // During the offline catch-up, a few times (MeowCore's chunks): open what came in since the last time.
+    void OfflineGained(IReadOnlyCollection<Item> items)
+    {
+        if (_game == null) return;
+        _offline = true;
+        foreach (Item item in items) if (IsSelected(item)) _pending.Add(item);
+        DrainPending();
+    }
+
+    // The catch-up ended: one notice per item for everything opened during it.
+    void OfflineEnded()
+    {
+        if (!_offline) return;
+        _offline = false;
+        var opened = _offlineOpened.ToList();
+        _offlineOpened.Clear();
+        foreach (var (item, (qty, gained)) in opened)
+            Notify(item, qty, gained.Select(g => (g.Key, g.Value)).ToList());
     }
 
     // ================= core: open items =================
@@ -152,12 +178,21 @@ public class MeowOpen : IMod
                 .GroupBy(d => d.Item)
                 .Select(g => (item: g.Key, qty: (long)g.Sum(d => (long)d.Quantity)))
                 .ToList();
-            Notify(item, result.Count > 0 ? result.Count : qty, gained);
+            long count = result.Count > 0 ? result.Count : qty;
+            if (_offline) AddOffline(item, count, gained);
+            else Notify(item, count, gained);
         }
         catch (Exception ex)
         {
             _ctx.Log($"Could not open {item.Id}: {ex.Message}");
         }
+    }
+
+    void AddOffline(Item item, long qty, List<(Item item, long qty)> gained)
+    {
+        if (!_offlineOpened.TryGetValue(item, out var total)) total = (0, new Dictionary<Item, long>(ReferenceEqualityComparer.Instance));
+        foreach (var (g, q) in gained) total.gained[g] = total.gained.GetValueOrDefault(g) + q;
+        _offlineOpened[item] = (total.qty + qty, total.gained);
     }
 
     bool IsSelected(Item item) => _selected.Contains(item.Id);

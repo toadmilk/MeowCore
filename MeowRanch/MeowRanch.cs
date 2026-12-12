@@ -38,7 +38,7 @@ public partial class MeowRanch : IMod
         public bool AutoBuy { get; set; } = false;            // buying animals (each land has its own Buy too)
         public Dictionary<string, LandSettings> Lands { get; set; } = new();   // buying animals, by land
         public List<string> LandOrder { get; set; } = new();  // the enclosures' order in the window (and for buying)
-        public long MinGold { get; set; } = 100_000;          // buying animals never takes gold below this
+        public long MinGold { get; set; } = 200_000;          // buying animals never takes gold below this
         public bool ManageTreats { get; set; } = true;        // treats on only with enough feedings in the bank
         public int TreatFeedings { get; set; } = 10;          // the feedings of a treat the bank must hold (0: none needed)
         public List<string> TreatsOff { get; set; } = new() { "MelvorBase:Corn", "MelvorBase:SporlyleHerb", "MelvorBase:LarxHerb", "MelvorBase:BlackOpal" };   // treat item ids never fed (kept off in the game's Treats list)
@@ -107,6 +107,7 @@ public partial class MeowRanch : IMod
         GameSession.Opened += OnCharacterOpened;
         GameSession.Closed += OnCharacterClosed;
         GameSession.OfflineTick += OfflineTick;
+        GameSession.OfflineEnded += _ => OfflineBoughtNotices();
 
         MeowcoreApi.RegisterFeature("meowranch", Title, "Repairs enclosures, pets and buys animals, and feeds treats.",
             icon: () => _icon,
@@ -183,6 +184,8 @@ public partial class MeowRanch : IMod
         Unwatch();
         _game = null;
         _repairWarned = false;
+        _floorWarned.Clear();
+        lock (_offlineFills) _offlineFills.Clear();
         _ranching = null;
         _toolbelt.Clear();
     }
@@ -249,19 +252,23 @@ public partial class MeowRanch : IMod
         catch (Exception ex) { _ctx.Log($"Repair All failed: {ex.Message}"); }
     }
 
-    // A Recent Events notice, once, when an enclosure is due but nothing can be paid for: what it's short of.
+    // A Recent Events notice, once, when an enclosure is due but nothing can be paid for: what the repair needs,
+    // e.g. "Land 2 is below 75% and requires 2x Runite Bar." (plain text; the game's own entry can't be changed).
     void RepairNotice(RanchingPassiveComponent ranch, ActiveRanchingEnclosure enclosure)
     {
         if (_repairWarned || _game == null) return;
         _repairWarned = true;
         if (!_settings.ShowNotifications) return;
         using CostTracker costs = ranch.GetRepairCostTracker(enclosure.CurrentEnclosure.Costs, enclosure.Maintenance);
-        string text = "Can't repair.";
-        Texture2D? icon = null;
-        if (costs.Items.FirstOrDefault(i => i.MaxAffordable < 1) is { } item)
-            (text, icon) = ($"Can't repair: out of {ItemText.Name(item.Item, 2)}.", item.Item.Icon);
-        else if (costs.Currencies.FirstOrDefault(c => c.MaxAffordable < 1) is { } money)
-            (text, icon) = ($"Can't repair: not enough {money.Currency.DisplayNameShort?.Text ?? money.Currency.DisplayName.Text}.", money.Currency.Icon);
+        var needs = costs.Items.Select(i => ItemText.Count(i.Item, i.Quantity))
+            .Concat(costs.Currencies.Select(c => $"{c.Quantity:N0} {c.Currency.DisplayNameShort?.Text ?? c.Currency.DisplayName.Text}"))
+            .ToList();
+        string land = enclosure.ActiveLand?.Land.DisplayName.Text ?? "An enclosure";
+        string text = needs.Count == 0
+            ? $"{land} is below {_settings.RepairBelow}% and can't be repaired."
+            : $"{land} is below {_settings.RepairBelow}% and requires {string.Join(" and ", needs)}.";
+        Texture2D? icon = costs.Items.FirstOrDefault(i => i.MaxAffordable < 1)?.Item.Icon
+            ?? costs.Currencies.FirstOrDefault(c => c.MaxAffordable < 1)?.Currency.Icon;
         RecentEvents.Notice(_game, Title, text, icon ?? _icon, _ctx.Log);
     }
 

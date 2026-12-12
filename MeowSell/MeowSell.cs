@@ -46,6 +46,8 @@ public class MeowSell : IMod
 
     readonly HashSet<Item> _pending = new(ReferenceEqualityComparer.Instance);
     HashSet<string> _selected = new();
+    bool _offline;   // selling during the offline catch-up: one notice for all of it, when it ends
+    readonly List<(Item item, long qty, Currency? currency, long amount)> _offlineSold = new();
     bool _gridDirty;
 
     // every item a player could sell from the bank, in the bank's default order, and what the filters read
@@ -81,6 +83,8 @@ public class MeowSell : IMod
             if (!stack.IsLocked && !stack.IsPlaceholder && IsSelected(stack.Item)) _pending.Add(stack.Item);
         };
         GameBank.StacksChanged += () => _gridDirty = true;
+        GameBank.OfflineGained += OfflineGained;
+        GameSession.OfflineEnded += _ => OfflineEnded();
 
         MeowcoreApi.RegisterFeature("meowsell", Title, "Sells chosen items as they reach the bank.",
             icon: () => _coinIcon,
@@ -119,8 +123,31 @@ public class MeowSell : IMod
         _items = new();
         _info.Clear();
         _pending.Clear();
+        _offline = false;
+        _offlineSold.Clear();
         _gridDirty = false;
         _gridGame = null;
+    }
+
+    // During the offline catch-up, a few times (MeowCore's chunks): sell what came in since the last time.
+    void OfflineGained(IReadOnlyCollection<Item> items)
+    {
+        if (_game == null) return;
+        _offline = true;
+        foreach (Item item in items) if (IsSelected(item)) _pending.Add(item);
+        DrainPending();
+    }
+
+    // The catch-up ended: one notice for everything sold during it.
+    void OfflineEnded()
+    {
+        if (!_offline) return;
+        _offline = false;
+        var sold = _offlineSold.GroupBy(s => s.item)
+            .Select(g => (g.Key, g.Sum(s => s.qty), g.Select(s => s.currency).FirstOrDefault(c => c != null), g.Sum(s => s.amount)))
+            .ToList();
+        _offlineSold.Clear();
+        if (sold.Count > 0) Notify(sold);
     }
 
     // Every item the bank's Sell panel would offer: all real items (placeholders left out), in the bank's
@@ -174,7 +201,9 @@ public class MeowSell : IMod
         var sold = new List<(Item item, long qty, Currency? currency, long amount)>();
         foreach (Item item in items)
             if (SellItem(item) is { } s) sold.Add(s);
-        if (sold.Count > 0) Notify(sold);
+        if (sold.Count == 0) return;
+        if (_offline) _offlineSold.AddRange(sold);
+        else Notify(sold);
     }
 
     (Item item, long qty, Currency? currency, long amount)? SellItem(Item item)

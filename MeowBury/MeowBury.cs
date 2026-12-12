@@ -39,6 +39,8 @@ public class MeowBury : IMod
     // items the bank's events flagged (deduplicated), buried in one pass on the next frame; all on the main thread
     readonly HashSet<Item> _pending = new(ReferenceEqualityComparer.Instance);
     bool _gridDirty;
+    bool _offline;   // burying during the offline catch-up: one notice per item for all of it, when it ends
+    readonly Dictionary<Item, (long qty, Currency? currency, long points)> _offlineBuried = new(ReferenceEqualityComparer.Instance);
 
     HashSet<string> _selected = new();   // _settings.Items as a set, for quick lookups
     List<Item> _buryables = new();       // the buryable items of the open character
@@ -65,6 +67,8 @@ public class MeowBury : IMod
             if (!stack.IsLocked && !stack.IsPlaceholder && IsSelected(stack.Item)) _pending.Add(stack.Item);
         };
         GameBank.StacksChanged += () => _gridDirty = true;
+        GameBank.OfflineGained += OfflineGained;
+        GameSession.OfflineEnded += _ => OfflineEnded();
 
         MeowcoreApi.RegisterFeature("meowbury", Title, "Buries bones and the like as they reach the bank.",
             icon: FirstIcon,
@@ -102,8 +106,29 @@ public class MeowBury : IMod
         _game = null;
         _buryables = new();
         _pending.Clear();
+        _offline = false;
+        _offlineBuried.Clear();
         _gridDirty = false;
         _gridGame = null;
+    }
+
+    // During the offline catch-up, a few times (MeowCore's chunks): bury what came in since the last time.
+    void OfflineGained(IReadOnlyCollection<Item> items)
+    {
+        if (_game == null) return;
+        _offline = true;
+        foreach (Item item in items) if (IsSelected(item)) _pending.Add(item);
+        DrainPending();
+    }
+
+    // The catch-up ended: one notice per item for everything buried during it.
+    void OfflineEnded()
+    {
+        if (!_offline) return;
+        _offline = false;
+        var buried = _offlineBuried.ToList();
+        _offlineBuried.Clear();
+        foreach (var (item, (qty, currency, points)) in buried) Notify(item, qty, currency, points);
     }
 
     // ================= core: bury items =================
@@ -141,7 +166,12 @@ public class MeowBury : IMod
             burying.ItemBuried -= OnBuried;
             stats.Destroy();
         }
-        if (buried > 0) Notify(item, buried, gained);
+        if (buried <= 0) return;
+        Currency? currency = gained?.Currency;
+        long points = gained?.Quantity ?? 0;
+        if (!_offline) { Notify(item, buried, currency, points); return; }
+        var total = _offlineBuried.GetValueOrDefault(item);
+        _offlineBuried[item] = (total.qty + buried, total.currency ?? currency, total.points + points);
     }
 
     bool IsSelected(Item item) => _selected.Contains(item.Id);
@@ -164,16 +194,16 @@ public class MeowBury : IMod
 
     // ================= notifications =================
     // "Buried 12x Bones for [icon] 12 PP"
-    void Notify(Item item, long qty, CurrencyQuantity? gained)
+    void Notify(Item item, long qty, Currency? currency, long points)
     {
         if (!_settings.ShowNotifications || _game == null) return;
         string head = $"Buried {RecentEvents.Count(item, qty)}";
         string plain = $"Buried {ItemText.Count(item, qty)}";
-        if (gained?.Currency is { } currency && gained.Quantity > 0)
+        if (currency != null && points > 0)
         {
             string name = currency.DisplayNameShort?.Text ?? "";
-            head += $" for {RecentEvents.Icon(currency.Icon)}[b]{gained.Quantity:N0}[/b] {RecentEvents.Escape(name)}".TrimEnd();
-            plain += $" for {gained.Quantity:N0} {name}".TrimEnd();
+            head += $" for {RecentEvents.Icon(currency.Icon)}[b]{points:N0}[/b] {RecentEvents.Escape(name)}".TrimEnd();
+            plain += $" for {points:N0} {name}".TrimEnd();
         }
         if (RecentEvents.Post(_game, Title, head, item.Icon, log: _ctx.Log)) return;
         Ui.Toast(plain, item.Icon);   // fallback

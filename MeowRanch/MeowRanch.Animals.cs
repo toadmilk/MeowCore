@@ -6,7 +6,10 @@ using GamesByMalcs.Melvor2.Components.CurrencyWallets;   // CurrencyQuantityChan
 using GamesByMalcs.Melvor2.Core.CostTracking;        // CostTracker
 using GamesByMalcs.Melvor2.Data.Currencies;          // Currency
 using GamesByMalcs.Melvor2.Data.Items;               // Item
+using GamesByMalcs.Melvor2.Components.MasteryGuild;   // ActiveMasteryGuildTask
 using GamesByMalcs.Melvor2.Entities.Ranching;
+using GamesByMalcs.Melvor2.Entities.Ranching.Goals;        // PetAnimalGoal, FindAnimalVariantGoal
+using GamesByMalcs.Melvor2.Entities.Ranching.Statistics;   // RanchingAnimalStatisticCondition
 using Godot;
 using MelvorModLoader;   // GameAccess.FindNode
 using Meowcore;
@@ -53,6 +56,7 @@ public partial class MeowRanch
         ("gp", "GP / hour"),
         ("fewest", "Fewest in bank"),
         ("fertiliser", "Fertiliser"),
+        ("mastery", "Mastery"),
     };
 
     volatile bool _animalDied;   // set by the game's event (maybe off the main thread), acted on next frame
@@ -74,6 +78,8 @@ public partial class MeowRanch
     }
     readonly Dictionary<ActiveRanchingEnclosure, Bought> _bought = new();
     volatile bool _anyBought;
+    readonly Dictionary<ActiveRanchingEnclosure, Bought> _offlineFills = new();   // fills during the catch-up, told once it ends
+    readonly HashSet<ActiveRanchingEnclosure> _floorWarned = new();               // gold floor told; again after a buy there
 
     LandSettings Land(ActiveRanchingLand land)
     {
@@ -220,7 +226,7 @@ public partial class MeowRanch
                 {
                     // nothing bought: say so when the gold floor is what stopped it
                     RanchingAnimal? held = ranked.FirstOrDefault(a => CanBuy(enclosure, a, floor: false));
-                    if (held != null) FloorNotice(enclosure, held);
+                    if (held != null && _floorWarned.Add(enclosure)) FloorNotice(enclosure, held);
                     break;
                 }
                 if (!enclosure.AddNewAnimal(pick, false)) break;
@@ -233,6 +239,7 @@ public partial class MeowRanch
         if (e.ActiveAnimal is not { } animal) return;
         lock (_bought)
         {
+            _floorWarned.Remove(animal.Enclosure);
             if (!_bought.TryGetValue(animal.Enclosure, out Bought? b)) _bought[animal.Enclosure] = b = new Bought();
             b.Animals[animal.Recipe] = b.Animals.GetValueOrDefault(animal.Recipe) + 1;
             foreach (var c in e.Transaction?.Currencies?.Removals ?? Array.Empty<CurrencyQuantity>())
@@ -249,12 +256,36 @@ public partial class MeowRanch
     {
         if (!_anyBought) return;
         _anyBought = false;
-        List<Bought> fills;
+        List<KeyValuePair<ActiveRanchingEnclosure, Bought>> fills;
         lock (_bought)
         {
-            fills = _bought.Values.Where(b => b.Animals.Values.Sum() > 1).ToList();
+            fills = _bought.Where(b => b.Value.Animals.Values.Sum() > 1).ToList();
             _bought.Clear();
         }
+        if (GameSession.Offline)   // the catch-up: added up per enclosure, told once it ends
+        {
+            lock (_offlineFills)
+                foreach (var (enclosure, b) in fills)
+                {
+                    if (!_offlineFills.TryGetValue(enclosure, out Bought? t)) _offlineFills[enclosure] = t = new Bought();
+                    foreach (var (a, n) in b.Animals) t.Animals[a] = t.Animals.GetValueOrDefault(a) + n;
+                    t.Gold += b.Gold;
+                    t.Currency ??= b.Currency;
+                }
+            return;
+        }
+        PostBought(fills.Select(f => f.Value));
+    }
+
+    void OfflineBoughtNotices()
+    {
+        List<Bought> fills;
+        lock (_offlineFills) { fills = _offlineFills.Values.ToList(); _offlineFills.Clear(); }
+        PostBought(fills);
+    }
+
+    void PostBought(IEnumerable<Bought> fills)
+    {
         if (!_settings.ShowNotifications || _game == null) return;
         foreach (Bought b in fills)
         {
@@ -298,8 +329,10 @@ public partial class MeowRanch
     {
         var animals = enclosure.CurrentEnclosure.Animals.Where(a => !s.Disabled.Contains(a.Id)).ToList();
         int Custom(RanchingAnimal a) { int i = s.Order.IndexOf(a.Id); return i < 0 ? int.MaxValue : i; }
+        Dictionary<RanchingAnimal, int>? tasks = s.Priority == "mastery" ? MasteryTasks(animals) : null;
         Func<RanchingAnimal, double>? score = s.Priority switch
         {
+            "mastery" => a => tasks!.GetValueOrDefault(a),
             "xp" => a => Rates(enclosure, a).xp,
             "gp" => a => Rates(enclosure, a).gp,
             "fewest" => a => -Fewest(a),
@@ -332,6 +365,27 @@ public partial class MeowRanch
         foreach (var node in st.CurrencyCost.Values)
             gp -= node.Value.Quantity / life;
         return (xp, gp, fertiliser);
+    }
+
+    // Unfinished Ranching Mastery tasks, counted by the animal they name (pet it, find its variant, a statistic of it).
+    Dictionary<RanchingAnimal, int> MasteryTasks(List<RanchingAnimal> animals)
+    {
+        var counts = new Dictionary<RanchingAnimal, int>();
+        if (_ranching?.MasteryGuild?.ActiveTasks is not { } active) return counts;
+        RanchingAnimal? OfVariant(RanchingAnimalVariant? v) =>
+            v == null ? null : animals.FirstOrDefault(a => a.BaseVariant == v || a.Variants.Any(w => w.Variant == v));
+        foreach (ActiveMasteryGuildTask t in active.Values)
+        {
+            if (t.IsComplete) continue;
+            RanchingAnimal? animal = t.Task.Goal switch
+            {
+                PetAnimalGoal g => g.Animal ?? OfVariant(g.Variant),
+                FindAnimalVariantGoal g => OfVariant(g.Variant),
+                _ => null,
+            } ?? (t.Task.ConditionGoal as RanchingAnimalStatisticCondition)?.Animal;
+            if (animal != null) counts[animal] = counts.GetValueOrDefault(animal) + 1;
+        }
+        return counts;
     }
 
     // The fewest in the bank of what the animal makes (Fertiliser left out: it has a priority of its own).

@@ -22,3 +22,6 @@ AstrolabeLoader.log
 
 # release zips (package-release.ps1)
 release/
+
+# dev tools (game-code inspector)
+.dev/

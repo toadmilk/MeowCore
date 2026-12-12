@@ -37,6 +37,18 @@ public static class GameBank
     /// quantity, so <see cref="ItemGained"/> doesn't fire for it.</summary>
     public static event Action<IReadonlyItemStack>? LockChanged;
 
+    /// <summary>
+    /// During the offline catch-up: the items whose quantity went up since the last call, about every
+    /// <see cref="OfflineChunkMinutes"/> of offline time (on the game's thread, between ticks), and once more when the
+    /// catch-up ends (on the main thread, before <see cref="GameSession.OfflineEnded"/>). The place to act on bank
+    /// gains offline, a few times rather than every tick. <see cref="ItemGained"/> still fires for them at the end.
+    /// A handler that throws is removed.
+    /// </summary>
+    public static event Action<IReadOnlyCollection<Item>>? OfflineGained;
+
+    /// <summary>The offline time between two <see cref="OfflineGained"/> calls.</summary>
+    public const int OfflineChunkMinutes = 10;
+
     /// <summary>Bank stacks were added or removed (on the main thread). New stacks are already watched for
     /// <see cref="LockChanged"/> when this runs.</summary>
     public static event Action? StacksChanged;
@@ -109,6 +121,8 @@ public static class GameBank
     // during the offline catch-up: each item gained once, and whether the stacks changed, passed on when it ends
     static readonly HashSet<Item> s_offlineGained = new(ReferenceEqualityComparer.Instance);
     static volatile bool s_offlineStacks;
+    static readonly HashSet<Item> s_chunkGained = new(ReferenceEqualityComparer.Instance);   // since the last OfflineGained
+    static int s_chunkTicks, s_ticksPerChunk;
 
     internal static void Attach(Game game)
     {
@@ -118,9 +132,14 @@ public static class GameBank
 
         s_onQuantity = (_, args) =>
         {
-            if (args.QuantityChange <= 0 || ItemGained == null) return;
+            if (args.QuantityChange <= 0 || (ItemGained == null && OfflineGained == null)) return;
             Item item = args.Item;
-            if (GameSession.Offline) { lock (s_offlineGained) s_offlineGained.Add(item); return; }
+            if (GameSession.Offline)
+            {
+                lock (s_offlineGained) { s_offlineGained.Add(item); s_chunkGained.Add(item); }
+                return;
+            }
+            if (ItemGained == null) return;
             MainThread.Post(() => ItemGained?.Invoke(item));
         };
         Entity.Inventory.ItemQuantityChanged += s_onQuantity;
@@ -134,9 +153,42 @@ public static class GameBank
         WatchStacks();
     }
 
-    // The offline catch-up ended (main thread): what it gained and changed, once each.
+    // The offline catch-up is starting (main thread): count ticks from zero.
+    internal static void OfflineStarting()
+    {
+        s_chunkTicks = 0;
+        s_ticksPerChunk = Math.Max(1, Godot.Engine.PhysicsTicksPerSecond * 60 * OfflineChunkMinutes);   // a game tick is a physics tick
+        lock (s_offlineGained) s_chunkGained.Clear();
+    }
+
+    // One offline tick (the game's thread): every chunk, what came in since the last one.
+    internal static void OfflineTicked()
+    {
+        if (OfflineGained == null || ++s_chunkTicks < s_ticksPerChunk) return;
+        s_chunkTicks = 0;
+        RaiseChunk();
+    }
+
+    static void RaiseChunk()
+    {
+        List<Item> items;
+        lock (s_offlineGained) { items = s_chunkGained.ToList(); s_chunkGained.Clear(); }
+        if (items.Count == 0 || OfflineGained is not { } handlers) return;
+        foreach (Action<IReadOnlyCollection<Item>> h in handlers.GetInvocationList())
+        {
+            try { h(items); }
+            catch (Exception ex)
+            {
+                OfflineGained -= h;   // once, not every chunk
+                MeowcoreApi.Log($"An offline bank handler failed and was removed: {ex.GetBaseException().Message}");
+            }
+        }
+    }
+
+    // The offline catch-up ended (main thread): the last chunk, then what it gained and changed, once each.
     internal static void OfflineDone()
     {
+        RaiseChunk();
         List<Item> gained;
         lock (s_offlineGained) { gained = s_offlineGained.ToList(); s_offlineGained.Clear(); }
         foreach (Item item in gained) MainThread.Post(() => ItemGained?.Invoke(item));
@@ -154,7 +206,7 @@ public static class GameBank
         s_watched.Clear();
         s_onQuantity = null;
         s_onStacks = null;
-        lock (s_offlineGained) s_offlineGained.Clear();
+        lock (s_offlineGained) { s_offlineGained.Clear(); s_chunkGained.Clear(); }
         s_offlineStacks = false;
         Entity = null;
     }

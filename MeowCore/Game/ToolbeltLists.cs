@@ -254,8 +254,9 @@ public sealed class ToolbeltLists
     /// other under one title.</param>
     /// <param name="utilityIcon">The utility list's icon (null: its first item's).</param>
     /// <param name="underPotions">Adds a mod's own rows under the potion list (Meow Runecraft's Runegrafter).</param>
+    /// <param name="underUtility">Adds a mod's own rows under the utility list (Meow Runecraft's pickaxes).</param>
     public Control Panel(Action saved, Action redraw, int columns, int tileSize, bool boxed = true, bool sideBySide = false,
-        Texture2D? utilityIcon = null, Action<VBoxContainer>? underPotions = null)
+        Texture2D? utilityIcon = null, Action<VBoxContainer>? underPotions = null, Action<VBoxContainer>? underUtility = null)
     {
         ToolbeltSettings s = S;
         // only as wide as the lists, so the note under them wraps to their width and reads as theirs
@@ -295,6 +296,7 @@ public sealed class ToolbeltLists
         underPotions?.Invoke(potions);
         Row(utility, sideBySide ? utilityIcon : null, _utility, s.UtilityEnabled, v => s.UtilityEnabled = v, s.UtilityPriority, v => s.UtilityPriority = v,
             s.UtilityOrder, s.UtilityDisabled, Utilities, ResetUtility, saved, redraw, columns, tileSize);
+        underUtility?.Invoke(utility);
 
         Label note = Ui.Dim("When no item with the chosen bonus is available, the custom order is used.");
         note.AutowrapMode = TextServer.AutowrapMode.WordSmart;

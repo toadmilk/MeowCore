@@ -48,6 +48,7 @@ public partial class MeowRunecraft
             _settings.Toolbelt.PotionsEnabled = _settings.Toolbelt.UtilityEnabled = true;
             _settings.Toolbelt.Defaults = 2;
         }
+        LoadPickaxes();
         _runegrafter = _game?.Data.GetDataRegistryOutput<Item>().GetAllObjects().FirstOrDefault(i => Ids.Local(i.Id) == RunegrafterId);
     }
 

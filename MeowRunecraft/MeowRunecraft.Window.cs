@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using GamesByMalcs.Melvor2.Components.ArtisanAction;   // ActiveArtisanRecipe
 using GamesByMalcs.Melvor2.Components.CraftingAction;   // CraftingRecipeSelect
+using GamesByMalcs.Melvor2.Data.Items;   // Item
 using Godot;
 using Meowcore;
 
@@ -107,7 +108,7 @@ public partial class MeowRunecraft
         _tiles.AddThemeConstantOverride("v_separation", 8);
         body.AddChild(_tiles);
 
-        body.AddChild(Ui.Hint($"Mine Essence: when the next rune is out of essence, mines {MineUntil:N0} with your best Essence Imbued Pickaxe.", 640));
+        body.AddChild(Ui.Hint($"Mine Essence: when the next rune is out of essence, mines {MineUntil:N0}, with the first Pickaxe you have.", 640));
 
         _toolbeltBox = new VBoxContainer();
         _toolbeltBox.AddThemeConstantOverride("separation", 8);
@@ -120,7 +121,27 @@ public partial class MeowRunecraft
         if (_toolbeltBox == null || !GodotObject.IsInstanceValid(_toolbeltBox)) return;
         foreach (Node child in _toolbeltBox.GetChildren()) { _toolbeltBox.RemoveChild(child); child.QueueFree(); }
         if (Toolbelt.Items.Any()) _toolbeltBox.AddChild(Toolbelt.Panel(SaveSettings, RefreshToolbelt, 6, 38, boxed: false, sideBySide: true,
-            underPotions: RunegrafterRows));
+            underPotions: RunegrafterRows, underUtility: PickaxeRows));
+    }
+
+    // Like a toolbelt list: [icon] [x] Pickaxe (the Mining Tool slot, while mining essence), then the pickaxes in your
+    // order (drag to reorder, click one to turn it off).
+    void PickaxeRows(VBoxContainer column)
+    {
+        if (_pickaxes.Count == 0) return;
+        Item first = _pickaxes.FirstOrDefault(p => p.Id == _settings.PickaxeOrder.FirstOrDefault()) ?? _pickaxes[0];
+        var head = new HBoxContainer();
+        head.AddThemeConstantOverride("separation", Ui.IconGap);
+        head.AddChild(Ui.Icon(first.Icon, 32));
+        BaseButton check = Ui.Check("Pickaxe", _settings.SwapPickaxe, v => { _settings.SwapPickaxe = v; SaveSettings(); });
+        check.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
+        head.AddChild(check);
+        column.AddChild(head);
+
+        column.AddChild(new PriorityIcons(_settings.PickaxeOrder, _settings.PickaxeDisabled, id =>
+            _pickaxes.FirstOrDefault(p => p.Id == id) is { } item
+                ? new PriorityIcons.Entry(id, item.Icon, ItemText.Tooltip(item), Dim: GameBank.Quantity(item) == 0) : null,
+            () => { SaveSettings(); RefreshToolbelt(); }, 6, 38).Root);
     }
 
     // Like a toolbelt list: [icon] [x] Tool (the toolbelt's Tool slot), then its tile (greyed with none in the bank). The tile and the box

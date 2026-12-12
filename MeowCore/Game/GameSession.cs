@@ -101,6 +101,7 @@ public static class GameSession
         {
             s_ticks = game.CharacterStatistics.Statistics;
             s_ticks.Ticked += TickedHandler;
+            GameBank.OfflineStarting();
         }
         catch (Exception ex) { MeowcoreApi.Log($"Could not follow the offline catch-up: {ex.GetBaseException().Message}"); s_ticks = null; }
         s_offline = true;
@@ -117,7 +118,9 @@ public static class GameSession
 
     static void TickedHandler(object? sender, TickedEventArgs e)
     {
-        if (!s_offline || Current is not Game game || OfflineTick is not { } handlers) return;
+        if (!s_offline || Current is not Game game) return;
+        GameBank.OfflineTicked();
+        if (OfflineTick is not { } handlers) return;
         foreach (Action<Game> h in handlers.GetInvocationList())
         {
             try { h(game); }

@@ -48,6 +48,9 @@ public partial class MeowRunecraft : IMod
         public Dictionary<string, int> Ratios { get; set; } = new();   // rune recipe id (no namespace) -> ratio
         public bool UsePacks { get; set; } = true;            // craft rune packs when they give more of what you want
         public bool Runegrafter { get; set; } = true;         // keep Meteorite Runegrafters in the Tool slot
+        public bool SwapPickaxe { get; set; } = true;         // equip a pickaxe (first in PickaxeOrder you have) to mine essence
+        public List<string> PickaxeOrder { get; set; } = new();      // pickaxe item ids, best first (filled on load)
+        public List<string> PickaxeDisabled { get; set; } = new();   // pickaxes never equipped
         public bool UseAuroras { get; set; } = true;          // the Runecrafting Aurora on (or paused when off)
         public ToolbeltSettings Toolbelt { get; set; } = new();   // runecrafting's toolbelt potion and utility slots
     }
@@ -440,7 +443,18 @@ public partial class MeowRunecraft : IMod
     }
 
     // ---------- Mine Essence ----------
-    static readonly string[] Pickaxes = { "EssenceImbuedPickaxe", "EssenceImbuedPickaxeDamaged" };   // best first
+    static readonly string[] Pickaxes = { "EssenceImbuedPickaxe", "EssenceImbuedPickaxeDamaged" };   // best first (the default order)
+    List<Item> _pickaxes = new();   // the pickaxe items, in the default order
+
+    // The pickaxes, and your order for them (best first unless you changed it).
+    void LoadPickaxes()
+    {
+        var items = _game?.Data.GetDataRegistryOutput<Item>().GetAllObjects();
+        _pickaxes = items == null ? new() : Pickaxes.Select(id => items.FirstOrDefault(i => Ids.Local(i.Id) == id)).OfType<Item>().ToList();
+        var order = _settings.PickaxeOrder;
+        order.RemoveAll(id => _pickaxes.All(p => p.Id != id));
+        foreach (Item p in _pickaxes) if (!order.Contains(p.Id)) order.Add(p.Id);
+    }
 
     // An essence the rune needs more of than the bank has, if it is one a rock gives.
     Item? MissingEssence(ActiveArtisanRecipe rune) =>
@@ -454,10 +468,13 @@ public partial class MeowRunecraft : IMod
     void Mine(Item essence, MiningRock rock)
     {
         if (_mining == null || _game == null) return;
-        var items = _game.Data.GetDataRegistryOutput<Item>().GetAllObjects();
-        var pickaxes = Pickaxes.Select(id => items.FirstOrDefault(i => Ids.Local(i.Id) == id)).OfType<Item>();
-        try { ToolbeltLists.EquipFirst(_mining, "MiningTool", pickaxes); }
-        catch (Exception ex) { _ctx.Log($"Could not equip a pickaxe: {ex.Message}"); }
+        if (_settings.SwapPickaxe)
+        {
+            var pickaxes = _settings.PickaxeOrder.Where(id => !_settings.PickaxeDisabled.Contains(id))
+                .Select(id => _pickaxes.FirstOrDefault(p => p.Id == id)).OfType<Item>();
+            try { ToolbeltLists.EquipFirst(_mining, "MiningTool", pickaxes); }
+            catch (Exception ex) { _ctx.Log($"Could not equip a pickaxe: {ex.Message}"); }
+        }
 
         _isMining = true;
         _mineItem = essence;

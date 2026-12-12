@@ -8,6 +8,7 @@ using GamesByMalcs.Melvor2.Components.Statistics;             // ItemStatisticCo
 using GamesByMalcs.Melvor2.Entities.Farming.Goals;            // HarvestRecipeGoal
 using GamesByMalcs.Melvor2.Core.CostTracking;                 // CostTracker
 using GamesByMalcs.Melvor2.Core.InventoryWalletTransactions;  // InventoryWalletTransactionResult
+using GamesByMalcs.Melvor2.Data.Currencies;                   // Currency
 using GamesByMalcs.Melvor2.Data.Items;                        // Item
 using GamesByMalcs.Melvor2.Entities.Farming;                  // FarmingEntity, ActiveFarmingPlot, FarmingRecipe
 using GamesByMalcs.Melvor2.Entities.Shop;                     // ShopPurchase
@@ -122,7 +123,7 @@ public partial class MeowFarm : IMod
         GameSession.Opened += OnCharacterOpened;
         GameSession.Closed += OnCharacterClosed;
         GameSession.OfflineTick += OfflineTick;
-        GameSession.OfflineEnded += _ => _checkFarm = _checkWine = _checkLocks = true;   // notices and locks wait for this
+        GameSession.OfflineEnded += _ => { _checkFarm = _checkWine = _checkLocks = true; WineOfflineNotice(); };   // notices and locks wait for this
 
         MeowcoreApi.RegisterFeature("meowfarm", Title, "Picks seeds, compost and toolbelt items.",
             icon: () => _icon,
@@ -317,6 +318,7 @@ public partial class MeowFarm : IMod
         _needed = new HashSet<Item>();
         _wineWarned = false;
         _noSeedsWarned.Clear();
+        _offlineWine = default;
     }
 
     // ================= Wine for the game's automation =================
@@ -377,12 +379,12 @@ public partial class MeowFarm : IMod
                 _ctx.Log($"Could not buy Wine: {result}");
                 return "purchase failed";
             }
-            if (want * perBuy > 10 && _settings.ShowNotifications && _game != null)   // a big top-up: say what it cost
-            {
-                Item item = wine.Provides.Items[0].Item;
-                string cost = currency == null ? "" : $" for {RecentEvents.Icon(currency.Icon)}[b]{before - shop.Wallet.GetQuantity(currency):N0}[/b]";
-                RecentEvents.Post(_game, Title, $"Bought {RecentEvents.ItemIcon(item)}{RecentEvents.Count(item, (long)want * perBuy)}{cost}.", item.Icon, log: _ctx.Log);
-            }
+            Item item = wine.Provides.Items[0].Item;
+            long spent = currency != null ? before - shop.Wallet.GetQuantity(currency) : 0;
+            if (GameSession.Offline)   // the catch-up: one notice for all of it, when it ends
+                _offlineWine = (item, _offlineWine.qty + (long)want * perBuy, currency ?? _offlineWine.currency, _offlineWine.gold + spent);
+            else if ((long)want * perBuy * 4 >= WineTarget())   // a quarter of the keep or more: say what it cost
+                WineBoughtNotice(item, (long)want * perBuy, currency, spent);
             return want < wanted ? reason : null;
         }
         catch (Exception ex)
@@ -390,6 +392,23 @@ public partial class MeowFarm : IMod
             _ctx.Log($"Could not buy Wine: {ex.Message}");
             return "purchase failed";
         }
+    }
+
+    // Wine bought during the offline catch-up, told once it ends.
+    (Item? item, long qty, Currency? currency, long gold) _offlineWine;
+
+    void WineOfflineNotice()
+    {
+        var w = _offlineWine;
+        _offlineWine = default;
+        if (w.item != null && w.qty * 4 >= WineTarget()) WineBoughtNotice(w.item, w.qty, w.currency, w.gold);
+    }
+
+    void WineBoughtNotice(Item item, long qty, Currency? currency, long gold)
+    {
+        if (!_settings.ShowNotifications || _game == null) return;
+        string cost = currency == null ? "" : $" for {RecentEvents.Icon(currency.Icon)}[b]{gold:N0}[/b]";
+        RecentEvents.Post(_game, Title, $"Bought {RecentEvents.ItemIcon(item)}{RecentEvents.Count(item, qty)}{cost}.", item.Icon, log: _ctx.Log);
     }
 
     // A Recent Events notice the first time buying Wine falls short, and again only after it has worked since.
