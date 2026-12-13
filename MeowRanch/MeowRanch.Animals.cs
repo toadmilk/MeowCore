@@ -46,7 +46,8 @@ public partial class MeowRanch
         + "XP / hour: the most Ranching XP.\n"
         + "GP / hour: the most gold from its products, after its food and price.\n"
         + "Fewest in bank: the animal whose products (not Fertiliser) you have the fewest of.\n"
-        + "Fertiliser: the most Fertiliser.";
+        + "Fertiliser: the most Fertiliser.\n"
+        + "Mastery tasks: easiest unfinished Mastery Guild task first, then the one closest to done.";
 
     const string SortCustom = "custom";
     static readonly (string id, string label)[] Sorts =
@@ -56,7 +57,7 @@ public partial class MeowRanch
         ("gp", "GP / hour"),
         ("fewest", "Fewest in bank"),
         ("fertiliser", "Fertiliser"),
-        ("mastery", "Mastery"),
+        ("mastery", "Mastery tasks"),
     };
 
     volatile bool _animalDied;   // set by the game's event (maybe off the main thread), acted on next frame
@@ -329,10 +330,14 @@ public partial class MeowRanch
     {
         var animals = enclosure.CurrentEnclosure.Animals.Where(a => !s.Disabled.Contains(a.Id)).ToList();
         int Custom(RanchingAnimal a) { int i = s.Order.IndexOf(a.Id); return i < 0 ? int.MaxValue : i; }
-        Dictionary<RanchingAnimal, int>? tasks = s.Priority == "mastery" ? MasteryTasks(animals) : null;
+        if (s.Priority == "mastery")   // the easiest task's tier first, then how little of it is left; no task: last
+        {
+            var tasks = MasteryTasks(enclosure.CurrentEnclosure.Animals.ToList());
+            return animals.OrderBy(a => tasks.TryGetValue(a, out var t) ? t.tier : int.MaxValue)
+                .ThenBy(a => tasks.TryGetValue(a, out var t) ? t.left : double.MaxValue).ThenBy(Custom).ToList();
+        }
         Func<RanchingAnimal, double>? score = s.Priority switch
         {
-            "mastery" => a => tasks!.GetValueOrDefault(a),
             "xp" => a => Rates(enclosure, a).xp,
             "gp" => a => Rates(enclosure, a).gp,
             "fewest" => a => -Fewest(a),
@@ -367,14 +372,18 @@ public partial class MeowRanch
         return (xp, gp, fertiliser);
     }
 
-    // Unfinished Ranching Mastery tasks, counted by the animal they name (pet it, find its variant, a statistic of it).
-    Dictionary<RanchingAnimal, int> MasteryTasks(List<RanchingAnimal> animals)
+    // Each animal's easiest unfinished Ranching Mastery task (one that names it: pet it, find its variant, a statistic of
+    // it): its tier (Novice first, like Meow Farm's) and how much of it is left. Level tasks name no animal and are left out.
+    static readonly string[] Tiers = { "Novice", "Easy", "Adept", "Intermediate", "Hard", "Expert" };
+
+    Dictionary<RanchingAnimal, (int tier, double left)> MasteryTasks(List<RanchingAnimal> animals)
     {
-        var counts = new Dictionary<RanchingAnimal, int>();
-        if (_ranching?.MasteryGuild?.ActiveTasks is not { } active) return counts;
+        var best = new Dictionary<RanchingAnimal, (int tier, double left)>();
+        if (_ranching?.MasteryGuild?.ActiveTasks is not { } active) return best;
         RanchingAnimal? OfVariant(RanchingAnimalVariant? v) =>
             v == null ? null : animals.FirstOrDefault(a => a.BaseVariant == v || a.Variants.Any(w => w.Variant == v));
         foreach (ActiveMasteryGuildTask t in active.Values)
+        try
         {
             if (t.IsComplete) continue;
             RanchingAnimal? animal = t.Task.Goal switch
@@ -383,9 +392,16 @@ public partial class MeowRanch
                 FindAnimalVariantGoal g => OfVariant(g.Variant),
                 _ => null,
             } ?? (t.Task.ConditionGoal as RanchingAnimalStatisticCondition)?.Animal;
-            if (animal != null) counts[animal] = counts.GetValueOrDefault(animal) + 1;
+            if (animal == null) continue;
+            int tier = Array.IndexOf(Tiers, t.Category != null ? Ids.Local(t.Category.Id) : "");
+            if (tier < 0) tier = Tiers.Length;
+            double left = t.ActiveGoal is { } goal ? Math.Max(0, goal.MaxProgress - goal.CurrentProgress)
+                : t.Task.ConditionGoal is RanchingAnimalStatisticCondition c ? Math.Max(0, c.Value - c.Statistic.GetValue(animal)) : 0;
+            if (!best.TryGetValue(animal, out var cur) || tier < cur.tier || (tier == cur.tier && left < cur.left))
+                best[animal] = (tier, left);
         }
-        return counts;
+        catch { }   // a task of a kind not understood here: left out
+        return best;
     }
 
     // The fewest in the bank of what the animal makes (Fertiliser left out: it has a priority of its own).
@@ -618,9 +634,12 @@ public partial class MeowRanch
         if (enclosure.Animals.Count > 1)   // only with more than one kind of animal: otherwise nothing to sort
         {
             var priority = new OptionButton { TooltipText = SortsTooltip, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter };
-            foreach (var (_, label) in Sorts) priority.AddItem(label);
-            priority.Selected = Math.Max(0, Array.FindIndex(Sorts, x => x.id == s.Priority));
-            priority.ItemSelected += i => { s.Priority = Sorts[(int)i].id; SaveSettings(); };
+            // "Mastery tasks" only while a task names one of this land's animals (or it is already chosen)
+            var tasks = MasteryTasks(land.ActiveEnclosure!.CurrentEnclosure.Animals.ToList());
+            var sorts = Sorts.Where(x => x.id != "mastery" || s.Priority == "mastery" || land.ActiveEnclosure.CurrentEnclosure.Animals.Any(tasks.ContainsKey)).ToArray();
+            foreach (var (_, label) in sorts) priority.AddItem(label);
+            priority.Selected = Math.Max(0, Array.FindIndex(sorts, x => x.id == s.Priority));
+            priority.ItemSelected += i => { s.Priority = sorts[(int)i].id; SaveSettings(); };
             iconRow.AddChild(priority);
         }
         return panel;

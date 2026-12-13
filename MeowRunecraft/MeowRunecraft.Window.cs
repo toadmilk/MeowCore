@@ -136,6 +136,15 @@ public partial class MeowRunecraft
         BaseButton check = Ui.Check("Pickaxe", _settings.SwapPickaxe, v => { _settings.SwapPickaxe = v; SaveSettings(); });
         check.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
         head.AddChild(check);
+        head.AddChild(Ui.ResetBtn(() =>
+        {
+            _settings.SwapPickaxe = true;
+            _settings.PickaxeOrder.Clear();
+            _settings.PickaxeDisabled.Clear();
+            LoadPickaxes();   // best first again
+            SaveSettings();
+            RefreshToolbelt();
+        }));
         column.AddChild(head);
 
         column.AddChild(new PriorityIcons(_settings.PickaxeOrder, _settings.PickaxeDisabled, id =>

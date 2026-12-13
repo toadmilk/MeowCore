@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Core;                              // ValueChangedEventArgs
 using GamesByMalcs.Melvor2.Components.MasteryGuild;           // ActiveMasteryGuildTask
@@ -26,7 +27,8 @@ namespace MeowFarm;
 /// with ActiveFarmingPlot.SelectRecipe (what the plot's seed menu calls), following a priority you set per plot type.
 /// It can also pick the plot's compost the same way (ActiveFarmingPlot.SelectCompost, what the plot's compost menu
 /// calls), so Auto Compost keeps going with the next compost you have.
-/// It never plants, harvests or composts itself, so the game's automation and its costs stay exactly as they are.
+/// A plot the game's Auto Plant left empty is planted with its own Plant button (ActiveFarmingPlot.Plant), only while you
+/// could pay for an auto plant. It never harvests or composts itself.
 /// The game's automation is paid in Wine (bought in the shop); Meow Farm can keep a stock of it topped up with the
 /// shop's own purchase call (ShopComponent.ProcessPurchase, what the shop's Buy button calls), at the shop's price.
 /// </summary>
@@ -60,6 +62,7 @@ public partial class MeowFarm : IMod
         public List<string> CompostDisabled { get; set; } = new();   // composts never picked
         public int CompostDefaults { get; set; } = 0;                // which compost defaults have been applied
         public int SeedDefaults { get; set; } = 0;                   // which seed defaults have been applied
+        public Dictionary<string, bool> Switches { get; set; } = new();   // the automation buttons, by name (none: not set yet)
     }
 
     const string PriorityCustom = "custom";
@@ -117,7 +120,7 @@ public partial class MeowFarm : IMod
         ctx.Frame += OnFrame;
         _page = new PageButton<FarmingCategorySelect>("MeowFarm", () => _icon, () => _win is { Valid: true, Visible: true }, ToggleWindow, ctx.Log)
         {
-            Shown = () => _checkFarm = true,   // the farming page opened: look for plots that need planting by hand
+            Shown = () => _checkFarm = true,   // the farming page opened: look for empty plots to plant
         };
 
         GameSession.Opened += OnCharacterOpened;
@@ -164,7 +167,6 @@ public partial class MeowFarm : IMod
         _farming = null;
         _categories = new();
         _toolbelt?.Clear();
-        _toldEmpty.Clear();
     }
 
     // ================= frame loop =================
@@ -189,7 +191,7 @@ public partial class MeowFarm : IMod
             _checkFarm = false;
             PickSeeds(farm);
             Toolbelt.Equip();
-            EmptyPlotNotices();
+            PlantEmptyPlots(farm);
         }
     }
 
@@ -209,38 +211,60 @@ public partial class MeowFarm : IMod
             _checkFarm = false;
             PickSeeds(farm);
             Toolbelt.Equip();
+            PlantEmptyPlots(farm);
         }
     }
 
-    // ---------- plots that need planting by hand ----------
-    // The game's Auto Plant only replants straight after a harvest (on the plot's state change). A plot that is empty
-    // anyway (it couldn't pay then, you emptied it, or it was empty when the character loaded) stays empty until it is
-    // planted once by hand. After each pass (character opened, a harvest, seeds reaching the bank, Auto Plant switched),
-    // a plot with Auto Plant on, an automated seed picked, empty and able to plant it now gets a Recent Events notice,
-    // one per plot type. Each plot is told once, until it has been planted again.
-    readonly HashSet<FarmingPlot> _toldEmpty = new();
+    // ---------- plots cleared by hand ----------
+    // Set by the game while its Clear Plot button (ActiveFarmingPlot.Reset) empties the plot; it then runs no automation.
+    static readonly FieldInfo? s_wasCleared = typeof(ActiveFarmingPlot).GetField("_wasCleared", BindingFlags.Instance | BindingFlags.NonPublic);
 
-    void EmptyPlotNotices()
+    static bool WasCleared(ActiveFarmingPlot plot) => s_wasCleared?.GetValue(plot) is true;
+
+    // A cleared plot is meant to stay empty: ignored (first, so the buttons leave it), with Auto Plant and Auto Compost off.
+    void IgnoreCleared(ActiveFarmingCategory cat, ActiveFarmingPlot plot)
+    {
+        if (!_settings.Enabled || _settings.IgnoredPlots.Contains(plot.Plot.Id)) return;
+        _settings.IgnoredPlots.Add(plot.Plot.Id);
+        SaveSettings();
+        try
+        {
+            plot.AutoPlant = false;
+            if (cat.Data.CanCompost) plot.AutoCompost = false;
+        }
+        catch (Exception ex) { _ctx.Log($"Ignoring a cleared {cat.Data.Id} plot failed: {ex.Message}"); }
+        RedrawToggles();
+        if (_game == null || !_settings.ShowNotifications) return;
+        int number = cat.Plots.Where(p => p.IsPurchased).ToList().IndexOf(plot) + 1;   // as numbered under "Ignore plots"
+        RecentEvents.Notice(_game, Title, $"{cat.Data.DisplayName.Text} plot {number} was cleared by hand, so it's now ignored.", cat.Data.Icon, _ctx.Log);
+    }
+
+    // ---------- empty plots ----------
+    // The game's Auto Plant only replants straight after a harvest (on the plot's state change). A plot that is empty
+    // anyway (it couldn't pay then, you emptied it, or Auto Plant was just switched on) would stay empty until planted by
+    // hand, so it is planted with the plot's Plant button: Auto Plant on, automation unlocked for its seed, not ignored,
+    // and only while you could pay for an auto plant (by hand costs no Wine; out of Wine must still stop the farm).
+    void PlantEmptyPlots(FarmingPassiveComponent farm)
     {
         foreach (ActiveFarmingCategory cat in _categories)
-        {
-            var numbers = new List<int>();
-            int n = 0;
             foreach (ActiveFarmingPlot plot in cat.Plots)
             {
-                n++;
-                bool empty = plot.IsPurchased && plot.AutoPlant && plot.CanPlant && !_settings.IgnoredPlots.Contains(plot.Plot.Id)
-                    && plot.SelectedRecipe?.Recipe is { } seed && HasAutomation(seed) && plot.CanPlantSelectedRecipe();
-                if (!empty) { _toldEmpty.Remove(plot.Plot); continue; }   // planted (or not ours): tell again next time
-                if (_toldEmpty.Add(plot.Plot)) numbers.Add(n);
+                if (!plot.IsPurchased || !plot.AutoPlant || !plot.CanPlant || _settings.IgnoredPlots.Contains(plot.Plot.Id)) continue;
+                try
+                {
+                    ActiveFarmingRecipe? seed = plot.SelectedRecipe;
+                    if (seed == null || !HasAutomation(seed.Recipe)) continue;
+                    if (!plot.CanPlantSelectedRecipe() || !CanPayAutomation(farm, seed)) continue;
+                    plot.Plant();
+                }
+                catch (Exception ex) { _ctx.Log($"Could not plant a {cat.Data.Id} plot: {ex.Message}"); }
             }
-            if (numbers.Count == 0 || _game == null || !_settings.ShowNotifications) continue;
-            string text = numbers.Count == 1
-                ? $"{cat.Data.DisplayName.Text} plot {numbers[0]} needs planting by hand."
-                : $"{cat.Data.DisplayName.Text} plots {string.Join(", ", numbers)} need planting by hand.";
-            RecentEvents.Notice(_game, Title, text, cat.Data.Icon, _ctx.Log);
-        }
     }
+
+    // Whether the automation cost of this seed (what Auto Plant pays) is in the bank: checked, not paid.
+    static bool CanPayAutomation(FarmingPassiveComponent farm, ActiveFarmingRecipe seed) =>
+        (seed.Stats.AutomationItemCost == null && seed.Stats.AutomationCurrencyCost == null)
+        || farm.GetRecipeAutomationCostsTransaction(seed.Stats).Validate() == InventoryWalletTransactionResult.Success;
 
     void Watch()
     {
@@ -270,9 +294,15 @@ public partial class MeowFarm : IMod
             EventHandler<ValueChangedEventArgs<bool>> auto = (_, _) => { Both(); _checkLocks = true; };
             foreach (ActiveFarmingPlot plot in cat.Plots)
             {
-                plot.AutoPlantChanged += auto; plot.AutoCompostChanged += auto;
-                _unwatch.Add(() => { plot.AutoPlantChanged -= auto; plot.AutoCompostChanged -= auto; });
+                EventHandler<ValueChangedEventArgs<IFarmingPlotState>> state = (_, _) =>
+                {
+                    if (WasCleared(plot)) IgnoreCleared(cat, plot);   // at once: the flag is only up during this event
+                    Both();   // emptied: it may need planting
+                };
+                plot.AutoPlantChanged += auto; plot.AutoCompostChanged += auto; plot.StateChanged += state;
+                _unwatch.Add(() => { plot.AutoPlantChanged -= auto; plot.AutoCompostChanged -= auto; plot.StateChanged -= state; });
             }
+            WatchSwitches(cat);
         }
         if (_farming?.MasteryGuild is { } guild)   // a task done: the next one may want a different seed
         {
@@ -769,7 +799,12 @@ public partial class MeowFarm : IMod
         var top = new HBoxContainer();
         top.AddThemeConstantOverride("separation", 16);
         body.AddChild(Ui.Indent(top, 8));
-        _master = Ui.Check("Auto farm", _settings.Enabled, v => { _settings.Enabled = v; SaveSettings(); UpdateDim(); });
+        _master = Ui.Check("Auto farm", _settings.Enabled, v =>
+        {
+            _settings.Enabled = v; SaveSettings(); UpdateDim();
+            foreach (ActiveFarmingCategory cat in _categories)   // on again: the plots go back to what the buttons say
+                foreach (ActiveFarmingPlot plot in cat.Plots) ApplySwitches(cat, plot);
+        });
         _master.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
         top.AddChild(_master);
         _notifyCheck = Ui.Check("Show notifications", _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); });
@@ -818,7 +853,7 @@ public partial class MeowFarm : IMod
 
         Label note = Ui.Dim("Meow Farm only picks seeds for plots with Auto Plant on and compost for plots with Auto Compost on; "
             + "the game's automations still cost Wine. "
-            + "A plot that is already empty needs planting once by hand. The seeds, compost, toolbelt items and Wine it uses are locked in the bank.");
+            + "A plot Auto Plant left empty is planted for you while you have the Wine. The seeds, compost, toolbelt items and Wine it uses are locked in the bank.");
         note.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         note.CustomMinimumSize = new Vector2(200, 0);
         body.AddChild(note);
@@ -951,6 +986,7 @@ public partial class MeowFarm : IMod
                     _settings.IgnoredPlots.Remove(id);
                     if (v) _settings.IgnoredPlots.Add(id);
                     SaveSettings();
+                    ApplySwitches(cat, plot);   // no longer ignored: the buttons apply to it again
                     Callable.From(BuildPanels).CallDeferred();   // the automation icons count only the plots not ignored
                 });
                 box2.TooltipText = $"{plot.Plot.DisplayName.Text}\nAbout {FormatWine(WinePerDay(plot))} Wine a day";
@@ -1035,39 +1071,32 @@ public partial class MeowFarm : IMod
         new("Auto Compost", "res://Assets/Items/Compost.png", p => p.AutoCompost, (p, on) => p.AutoCompost = on, c => c.CanCompost),
     };
 
-    // Green: on for every purchased plot of this type that isn't ignored. Red: not. Click: all on (all off when on).
+    // Green: on for every purchased plot of this type that isn't ignored. Red: off. Click: the other way.
     Control AutomationToggle(ActiveFarmingCategory cat, Automation a)
     {
-        bool water = ReferenceEquals(a, Automations[2]);
+        bool water = Waters(a);
         var bought = cat.Plots.Where(p => p.IsPurchased && !_settings.IgnoredPlots.Contains(p.Plot.Id)).ToList();   // ignored plots: left alone
-        // Sprinklers water a plot for free (the game waters it before Auto Water would spend any Wine, and greys out
-        // that plot's Auto Water toggle). Those plots are left out of the Water icon entirely.
+        // Sprinklers water a plot for free (the game greys out that plot's Auto Water toggle): it counts as watered
+        // whatever the button says, and follows the button once it is planted with a seed they don't cover.
         int sprinkled = water ? bought.Count(Sprinkled) : 0;
         var plots = water ? bought.Where(p => !Sprinkled(p)).ToList() : bought;
-        bool all = plots.Count > 0 && plots.All(a.Get);
-        bool covered = plots.Count == 0 && sprinkled > 0;   // every plot is watered by sprinklers: stuck on green
+        bool all = Category(cat).Switches.TryGetValue(a.Name, out bool set) ? set : plots.Count > 0 && plots.All(a.Get);
 
         Texture2D? icon = Ui.LoadTexture(a.IconPath);
         var b = new Button
         {
             Text = icon == null ? a.Name.Substring(5, 1) : "",   // P / H / W / C if the game's picture is missing
-            ToggleMode = !covered, ButtonPressed = all,
+            ToggleMode = true, ButtonPressed = all,
             CustomMinimumSize = new Vector2(34, 34),
-            Disabled = plots.Count == 0 && !covered,
+            Disabled = bought.Count == 0,
         };
         if (icon != null) PriorityIcons.TileIcon(b, icon, 4);
-        Ui.StyleToggle(b, alwaysOn: covered);   // green whatever the mouse does
-        if (plots.Count > 0 && !all) b.SelfModulate = new Color(1f, 0.3f, 0.3f);   // off: red (the picture stays as it is)
+        Ui.StyleToggle(b);
+        if (bought.Count > 0 && !all) b.SelfModulate = new Color(1f, 0.3f, 0.3f);   // off: red (the picture stays as it is)
 
-        string tip;
-        if (covered)
-            tip = $"{a.Name}: not needed, sprinklers water all {sprinkled} plots for free";
-        else
-        {
-            string state = plots.Count == 0 ? "no plots to switch" : all ? "on" : "off";
-            tip = $"{a.Name}: {state}\nClick to turn it {(all ? "off" : "on")} for every {cat.Data.DisplayName.Text} plot that isn't ignored.";
-            if (sprinkled > 0) tip += $"\n{sprinkled} more plots are watered for free by sprinklers and are left alone.";
-        }
+        string state = bought.Count == 0 ? "no plots to switch" : all ? "on" : "off";
+        string tip = $"{a.Name}: {state}\nClick to turn it {(all ? "off" : "on")} for every {cat.Data.DisplayName.Text} plot that isn't ignored.";
+        if (sprinkled > 0) tip += $"\n{sprinkled} plots are watered for free by sprinklers.";
         var locked = plots.Select(p => p.SelectedRecipe).Where(r => r?.AutomationRequirements?.AreMet == false)
             .Select(r => r!.Recipe.DisplayName.Text).Distinct().ToList();
         if (locked.Count > 0) tip += $"\nAutomation not unlocked yet for: {string.Join(", ", locked)}";
@@ -1075,7 +1104,8 @@ public partial class MeowFarm : IMod
 
         b.Pressed += () =>
         {
-            if (covered) return;   // nothing to switch: the sprinklers do it
+            Category(cat).Switches[a.Name] = !all;   // stored first: the plots' change events are checked against it
+            SaveSettings();
             try
             {
                 // each plot's own toggle (Water skips sprinkler plots: their toggle is greyed out in the game)
@@ -1085,6 +1115,75 @@ public partial class MeowFarm : IMod
             BuildPanels();
         };
         return b;
+    }
+
+    // The four buttons are the source of truth: every bought plot that isn't ignored has what its type's button says.
+    // A plot changed on the game's page is put back; one planted with a seed sprinklers don't cover gets the water switch.
+    void WatchSwitches(ActiveFarmingCategory cat)
+    {
+        foreach (ActiveFarmingPlot plot in cat.Plots)
+        {
+            EventHandler<FarmingPlotRecipeEventArgs> planted = (_, _) => ApplySwitches(cat, plot);   // at once: the game waters right after
+            EventHandler<ValueChangedEventArgs<ActiveFarmingRecipe>> selected = (_, _) => ApplySwitches(cat, plot);
+            EventHandler<ValueChangedEventArgs<bool>> toggled = (_, _) =>
+            {
+                if (!MainThread.IsCurrent) return;   // nobody clicks during the offline catch-up
+                // after the game's own handlers, so its page shows what the plot ends up with
+                Callable.From(() => { if (_categories.Contains(cat)) { ApplySwitches(cat, plot); RedrawToggles(); } }).CallDeferred();
+            };
+            plot.RecipePlanted += planted; plot.SelectedRecipeChanged += selected;
+            plot.AutoPlantChanged += toggled; plot.AutoHarvestChanged += toggled; plot.AutoWaterChanged += toggled; plot.AutoCompostChanged += toggled;
+            _unwatch.Add(() =>
+            {
+                plot.RecipePlanted -= planted; plot.SelectedRecipeChanged -= selected;
+                plot.AutoPlantChanged -= toggled; plot.AutoHarvestChanged -= toggled; plot.AutoWaterChanged -= toggled; plot.AutoCompostChanged -= toggled;
+            });
+        }
+        AdoptSwitches(cat);
+        foreach (ActiveFarmingPlot plot in cat.Plots) ApplySwitches(cat, plot);
+    }
+
+    static bool Waters(Automation a) => ReferenceEquals(a, Automations[2]);
+
+    // The plots a button switches: bought, not ignored, and (for water) not watered for free by sprinklers.
+    bool Switched(ActiveFarmingPlot p, Automation a) =>
+        p.IsPurchased && !_settings.IgnoredPlots.Contains(p.Plot.Id) && (!Waters(a) || !Sprinkled(p));
+
+    // A button never clicked takes over what the plots already agree on (mixed plots: left alone until it is clicked).
+    void AdoptSwitches(ActiveFarmingCategory cat)
+    {
+        CategorySettings s = Category(cat);
+        bool changed = false;
+        foreach (Automation a in Automations.Where(a => a.Applies(cat.Data) && !s.Switches.ContainsKey(a.Name)))
+        {
+            var plots = cat.Plots.Where(p => Switched(p, a)).ToList();
+            if (plots.Count == 0 || (plots.Any(a.Get) && !plots.All(a.Get))) continue;
+            s.Switches[a.Name] = plots.All(a.Get);
+            changed = true;
+        }
+        if (changed) SaveSettings();
+    }
+
+    void ApplySwitches(ActiveFarmingCategory cat, ActiveFarmingPlot plot)
+    {
+        if (!_settings.Enabled) return;
+        CategorySettings s = Category(cat);
+        foreach (Automation a in Automations.Where(a => a.Applies(cat.Data)))
+        {
+            if (!s.Switches.TryGetValue(a.Name, out bool on) || !Switched(plot, a) || a.Get(plot) == on) continue;
+            try { a.Set(plot, on); }
+            catch (Exception ex) { _ctx.Log($"{a.Name} for {cat.Data.Id} failed: {ex.Message}"); }
+        }
+    }
+
+    // The automation icons show the plots as they are now, also while the window is open.
+    bool _redrawQueued;
+
+    void RedrawToggles()
+    {
+        if (_redrawQueued || !MainThread.IsCurrent || _win is not { Valid: true, Visible: true }) return;
+        _redrawQueued = true;
+        Callable.From(() => { _redrawQueued = false; if (_win is { Valid: true }) BuildPanels(); }).CallDeferred();
     }
 
     // A plot was bought: each automation that is on for all the other plots of its type (not ignored) is switched on
@@ -1111,6 +1210,7 @@ public partial class MeowFarm : IMod
                     try { a.Set(p, true); }
                     catch (Exception ex) { _ctx.Log($"{a.Name} for a new plot failed: {ex.Message}"); }
             }
+            foreach (ActiveFarmingPlot p in fresh) ApplySwitches(cat, p);
         }
         _boughtPlots = BoughtPlots();
         if (_win is { Valid: true }) BuildPanels();
