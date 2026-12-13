@@ -9,7 +9,7 @@ Quality-of-life automation for Melvor Idle 2: separate, highly customisable mods
 
 Sick of opening and selling bird nests? Over pressing the repair enclosure button for the 20th time today? Annoyed at constantly swapping the crop you're growing, or crafting just the right ratios of runes, to the point where you just use melee for fewer kills an hour? Then these are the mods for you.
 
-They only do what you could do by hand, through the game's own buttons and rules, so you get no advantage. For example, Meow Farm only picks seeds and compost for plots where you've turned on the game's own Auto Plant and Auto Compost, and skips seeds you haven't unlocked automation for. They're designed to improve the vanilla Melvor Idle 2 experience, not take away from it.
+They only do what you could do by hand, through the game's own buttons and rules, so you get no advantage. For example, Meow Farm only uses the game's own farming automations, with their costs, and skips seeds you haven't unlocked automation for. They're designed to improve the vanilla Melvor Idle 2 experience, not take away from it.
 
 <img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/thumbnail.png" alt="Let the cat do the chores." width="600">
 
@@ -21,19 +21,19 @@ They only do what you could do by hand, through the game's own buttons and rules
 
 ### Meow Bury
 
-`MeowBury/`: Buries bones and other buryable items automatically as they reach the bank, for Prayer Points, using the game's own Bury action. Pick items in its window; locked items can't be added or buried; keeps one of each by default.
+`MeowBury/`: Buries bones and other buryable items automatically as they reach the bank, for Prayer Points, using the game's own Bury action. Pick items in its window; locked items can't be added or buried; keeps one of each by default. Keeps working during the game's offline catch-up.
 
 <img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meow-bury.png" alt="Meow Bury" width="566">
 
 ### Meow Farm
 
-`MeowFarm/`: Picks seeds, compost and toolbelt items for you by priority, and switches the game's farming automations per plot type. Seeds are only picked for plots with the game's Auto Plant on, and compost for plots with Auto Compost on. Also keeps Wine stocked, locks the items it uses and runs the Grain Mill. It never plants, harvests or composts itself. Keeps working during the game's offline catch-up (Work while offline).
+`MeowFarm/`: Picks seeds, compost and toolbelt items for you by priority. Its four buttons per plot type set the game's farming automations for every plot you haven't ignored, and override changes made on the farm page. Seeds are only picked for plots with Auto Plant on, and compost for plots with Auto Compost on. A plot Auto Plant left empty is planted for you while you have the Wine for it, and a plot you clear by hand is ignored. Also keeps Wine stocked, locks the items it uses and runs the Grain Mill. Keeps working during the game's offline catch-up (Work while offline).
 
 <img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meow-farm.png" alt="Meow Farm" width="900">
 
 ### Meow Open
 
-`MeowOpen/`: Opens chests and other openable items automatically. Pick items in its window; locked items can't be added or opened; keeps one of each by default.
+`MeowOpen/`: Opens chests and other openable items automatically. Pick items in its window; locked items can't be added or opened; keeps one of each by default. Keeps working during the game's offline catch-up.
 
 <img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meow-open.png" alt="Meow Open" width="600">
 
@@ -51,7 +51,7 @@ They only do what you could do by hand, through the game's own buttons and rules
 
 ### Meow Sell
 
-`MeowSell/`: Sells selected items automatically when they enter your bank. Pick items in its window; locked items can't be added or sold; keeps one of each by default.
+`MeowSell/`: Sells selected items automatically when they enter your bank. Pick items in its window; locked items can't be added or sold; keeps one of each by default. Keeps working during the game's offline catch-up.
 
 <img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meow-sell.png" alt="Meow Sell" width="600">
 

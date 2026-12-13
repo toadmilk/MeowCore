@@ -3,10 +3,13 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using GamesByMalcs.Melvor2.Components.ArtisanAction;   // ActiveArtisanRecipe
+using GamesByMalcs.Melvor2.Components.Equipment;     // EquipmentComponent, EquipmentLoadout, EquipmentSetBonus
 using GamesByMalcs.Melvor2.Components.Loadouts;      // LoadoutSlot, ActiveLoadoutSlot
 using GamesByMalcs.Melvor2.Components.MagicSpells;   // MagicSpellsComponent, MagicSpellLoadout, ActiveMagicSpell, ActiveImbuement
 using GamesByMalcs.Melvor2.Core;                     // ValueChangedEventArgs
 using GamesByMalcs.Melvor2.Data.Items;               // Item, ItemQuantity
+using GamesByMalcs.Melvor2.Modifiers;                // ModifierValues, ModifierEntry
+using GamesByMalcs.Melvor2.Stats.Nodes;              // ValuesStatNode, ValueStatNode
 using Meowcore;
 
 namespace MeowRunecraft;
@@ -16,7 +19,9 @@ namespace MeowRunecraft;
 /// the game's modifiers). For the loadout you are using, the game's own selection; for another, the spell and
 /// imbuement the game saved with it. The game says when the spell, the imbuement or the loadout changes
 /// (MagicSpellsComponent.SelectedSpellChanged / SelectedImbuementChanged, LoadoutComponent.CurrentLoadoutChanged),
-/// and the ratios are worked out again then (and each time the window opens).
+/// or a synced cost itself does (gear and the like), and the ratios are worked out again then (and each time the
+/// window opens). The costs are reduced ones, not the spell's base: for the loadout you are using, what the combat
+/// page shows; for another, worked out with that loadout's gear in place of what you are wearing.
 /// </summary>
 public partial class MeowRunecraft
 {
@@ -36,7 +41,30 @@ public partial class MeowRunecraft
             magic.SelectedSpellChanged -= spell;
             magic.SelectedImbuementChanged -= imbuement;
             loadouts.CurrentLoadoutChanged -= loadout;
+            UnwatchCosts();
         });
+    }
+
+    // The synced spell's and imbuement's cost numbers: a change (other gear, a bonus gained) means new ratios.
+    readonly List<Action> _costWatch = new();
+
+    void UnwatchCosts()
+    {
+        foreach (Action undo in _costWatch) undo();
+        _costWatch.Clear();
+    }
+
+    void WatchCost(ValuesStatNode<ItemQuantity> runes)
+    {
+        EventHandler list = (_, _) => _resync = true;
+        runes.ValuesChanged += list;
+        _costWatch.Add(() => runes.ValuesChanged -= list);
+        foreach (ValueStatNode<ItemQuantity> rune in runes.Values)
+        {
+            EventHandler<ValueChangedEventArgs<ItemQuantity>> value = (_, _) => _resync = true;
+            rune.ValueChanged += value;
+            _costWatch.Add(() => rune.ValueChanged -= value);
+        }
     }
 
     // The loadouts you can pick (unlocked ones, in the game's order), with their names.
@@ -48,6 +76,7 @@ public partial class MeowRunecraft
     // Ratios from the synced loadout (when Sync runes is on and the loadout is found).
     void Sync()
     {
+        UnwatchCosts();   // watched again below, for the spell and imbuement synced now
         if (!_settings.Sync || LoadoutCosts() is not { } costs) return;
         bool changed = false;
         foreach (var rune in _runes)
@@ -73,23 +102,71 @@ public partial class MeowRunecraft
         if (slot == null) return null;
 
         var costs = new Dictionary<Item, int>();
-        void Add(IEnumerable<ItemQuantity>? runes)
+        void Add(ValuesStatNode<ItemQuantity>? runes)   // after your reductions, as the combat page shows them
         {
             if (runes == null) return;
-            foreach (ItemQuantity q in runes) costs[q.Item] = costs.GetValueOrDefault(q.Item) + q.Quantity;
+            foreach (ValueStatNode<ItemQuantity> node in runes.Values)
+                if (node.Value is { } q) costs[q.Item] = costs.GetValueOrDefault(q.Item) + q.Quantity;
+            WatchCost(runes);
+        }
+
+        // Another loadout: its own gear and set bonuses, plus reductions that don't come from gear.
+        void AddSaved(IReadOnlyList<ItemQuantity> baseCosts, MagicSpellStats stats)
+        {
+            if (SavedRuneCosts(slot, baseCosts, stats) is not { } runes) { Add(stats.RuneCosts); return; }
+            foreach ((Item rune, int quantity) in runes) costs[rune] = costs.GetValueOrDefault(rune) + quantity;
         }
 
         if (loadouts.CurrentLoadout?.Data == slot)   // the loadout you are using: the game's own selection
         {
-            Add(magic.SelectedSpell?.RuneCosts);
-            Add(magic.SelectedImbuement?.RuneCosts);
+            Add(magic.SelectedSpell?.RuneStats.RuneCosts);
+            Add(magic.SelectedImbuement?.RuneStats.RuneCosts);
         }
         else if (Saved(magic)?.TryGetValue(slot, out MagicSpellLoadout? saved) == true && saved != null)
         {
-            if (saved.SelectedSpell != null && magic.ActiveSpells.TryGetValue(saved.SelectedSpell, out ActiveMagicSpell? s)) Add(s.RuneCosts);
-            if (saved.SelectedImbuement != null && magic.ActiveImbuements.TryGetValue(saved.SelectedImbuement, out ActiveImbuement? i)) Add(i.RuneCosts);
+            if (saved.SelectedSpell != null && magic.ActiveSpells.TryGetValue(saved.SelectedSpell, out ActiveMagicSpell? s))
+                AddSaved(s.RuneCosts, s.RuneStats);
+            if (saved.SelectedImbuement != null && magic.ActiveImbuements.TryGetValue(saved.SelectedImbuement, out ActiveImbuement? i))
+                AddSaved(i.RuneCosts, i.RuneStats);
         }
         return costs;
+    }
+
+    // One cast's rune costs as they would be wearing a saved loadout's gear (only worn gear and its set bonuses
+    // lower rune costs today; anything else the game counts is kept). Null: the gear can't be read.
+    List<(Item rune, int quantity)>? SavedRuneCosts(LoadoutSlot slot, IReadOnlyList<ItemQuantity> baseCosts, MagicSpellStats stats)
+    {
+        EquipmentComponent equipment = _combat!.Equipment;
+        if (Hidden.Get(equipment, "Loadouts") is not Dictionary<LoadoutSlot, EquipmentLoadout> gear
+            || !gear.TryGetValue(slot, out EquipmentLoadout? set)
+            || Hidden.Get(equipment, "SetBonusLookup") is not Dictionary<Item, List<EquipmentSetBonus>> sets
+            || Hidden.Get(stats, "RuneCostModifierContexts") is not ValuesStatNode<MagicSpellModifierContext> contexts)
+            return null;
+
+        var worn = new HashSet<object>(equipment.EquippedItems);
+        var saved = set.Slots.Values.Select(x => x.Equipped).OfType<EquipmentItem>().DistinctBy(x => x.Item).ToList();
+        var bonuses = saved.Select(x => x.Equipment.Bonuses).OfType<ModifierValues>().ToList();
+        foreach (EquipmentSetBonus bonus in saved.SelectMany(x => sets.GetValueOrDefault(x.Item) ?? new()).Distinct())
+        {
+            int pieces = saved.Count(x => bonus.Items.Contains(x.Item));
+            bonuses.AddRange(bonus.Bonuses.Where(tier => pieces >= tier.ItemCount).Select(tier => tier.Modifiers));
+        }
+
+        var result = new List<(Item, int)>();
+        foreach (ItemQuantity cost in baseCosts)
+        {
+            int at = contexts.Values.FindIndex(c => c.Value.Rune == cost.Item);
+            if (at < 0) return null;
+            MagicSpellModifierContext context = contexts.Values[at].Value;
+            double flat = stats.FlatRuneCost.Sources.Values[at].Value
+                .Where(e => e.Source is not EquipmentSetBonus && !worn.Contains(e.Source))
+                .Sum(e => e.Value);
+            flat += bonuses.SelectMany(b => b.Component)
+                .Where(v => v.Stat == MagicSpellStats.DefaultModifiable.FlatRuneCost && v.Context.Objects.IsSubsetOf(context.Objects))
+                .Sum(v => v.Value);
+            result.Add((cost.Item, Math.Max(1, cost.Quantity + (int)flat)));   // as the game rounds it
+        }
+        return result;
     }
 
     // The spell and imbuement the game keeps for each loadout (MagicSpellsComponent.Loadouts isn't public).
