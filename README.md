@@ -5,11 +5,15 @@
 ![Tested on Melvor Idle 2 v0.11.8](https://img.shields.io/badge/tested%20on%20Melvor%20Idle%202-v0.11.8-6b4f2a)
 [![Nexus Mods](https://img.shields.io/badge/Nexus%20Mods-download-d98f40)](https://www.nexusmods.com/melvoridle2/mods/107)
 
-Quality-of-life automation for Melvor Idle 2: separate, highly customisable mods, so you automate as much or as little as you like.
-
 Sick of opening and selling bird nests? Over pressing the repair enclosure button for the 20th time today? Annoyed at constantly swapping the crop you're growing, or crafting just the right ratios of runes, to the point where you just use melee for fewer kills an hour? Then these are the mods for you.
 
-They only do what you could do by hand, through the game's own buttons and rules, so you get no advantage. For example, Meow Farm only uses the game's own farming automations, with their costs, and skips seeds you haven't unlocked automation for. They're designed to improve the vanilla Melvor Idle 2 experience, not take away from it.
+Quality-of-life automation for Melvor Idle 2:
+
+- **Pick what you want.** Each mod is separate and highly customisable, so you automate as much or as little as you like.
+- **Opinionated.** Each one starts with the choices I'd make myself, so it works well straight away. Every choice can be changed in its window.
+- **No advantage.** They only do what you could do by hand, through the game's own buttons and rules. For example, Meow Farm only uses the game's own farming automations, with their costs, and skips seeds you haven't unlocked automation for.
+
+They're designed to improve the vanilla Melvor Idle 2 experience, not take away from it.
 
 <img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/thumbnail.png" alt="Let the cat do the chores." width="600">
 
