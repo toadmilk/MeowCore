@@ -117,7 +117,7 @@ public partial class MeowRunecraft : IMod
             icon: () => _icon,
             open: ShowWindow,
             enabled: () => _settings.Enabled);
-        MeowcoreApi.AddKey(ctx, Title, ShowWindow, Key.F6);   // F6 opens and closes the window (changeable in F1)
+        MeowcoreApi.AddKey(ctx, Title, ShowWindow, Key.F7);   // F7 opens and closes the window (changeable in F1)
     }
 
     void OnCharacterOpened(Game game)

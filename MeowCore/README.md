@@ -35,9 +35,9 @@ void ShowMyWindow() { MeowcoreApi.CloseMenu(); win.Open(); }
 The Meow Core button in the top bar (or **F2**) closes every window made this way. F2 is listed in the loader's
 Mods menu (F1), where it can be changed.
 
-To give your window its own key, add `MeowcoreApi.AddKey(ctx, "My Mod", ShowMyWindow, Key.F9);` after
+To give your window its own key, add `MeowcoreApi.AddKey(ctx, "My Mod", ShowMyWindow, Key.F10);` after
 `RegisterFeature`. The key opens the window, and closes it again while it is showing. It is listed in the F1 menu
-too, and skipped if the game already uses that key. Meow Core's own mods use F2 to F8.
+too, and skipped if the game already uses that key. Meow Core's own mods use F2 to F9.
 
 **4. Settings.** `new CharacterSettings<MySettings>(ctx.Directory)`, then `Load(game)` and `Save(game, s)`.
 Settings are kept per save.

@@ -19,7 +19,7 @@ They're designed to improve the vanilla Melvor Idle 2 experience, not take away 
 
 ### Meow Core
 
-`MeowCore/`: The shared base. Adds a Meow Core entry to the top bar and a menu listing the installed Meow Core mods (also opened with **F2**). Each mod's window has its own key too: **F3** Sell, **F4** Farm, **F5** Ranch, **F6** Runecraft, **F7** Open, **F8** Bury, **F10** Idle. All keys can be changed in the loader's F1 menu. Other mods build on it. Details: [MeowCore/README.md](https://github.com/toadmilk/MeowCore/blob/main/MeowCore/README.md).
+`MeowCore/`: The shared base. Adds a Meow Core entry to the top bar and a menu listing the installed Meow Core mods (also opened with **F2**). Each mod's window has its own key too: **F3** Sell, **F4** Farm, **F5** Ranch, **F6** Idle, **F7** Runecraft, **F8** Open, **F9** Bury. All keys can be changed in the loader's F1 menu. Other mods build on it. Details: [MeowCore/README.md](https://github.com/toadmilk/MeowCore/blob/main/MeowCore/README.md).
 
 <img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meowcore-menu.png" alt="Meow Core" width="600">
 

@@ -93,6 +93,8 @@ public class MeowIdle : IMod
         // PerHour: how many of an item it gets you an hour, to pick between activities that give the same item
         // (fishing spots that share a fish).
         public Func<Item, double> PerHour { get; init; } = _ => 0;
+        // Note: a second line for its icon's tooltip (why it's locked), or null.
+        public Func<string?> Note { get; init; } = () => null;
     }
     // Complete: nothing left to reach (Astrology: every constellation's minor and major nodes). Grayed out, then skipped.
     sealed record Skill(string Id, string Name, Texture2D? Icon, MasteryGuildComponent? Guild, List<Activity> Activities,
@@ -108,6 +110,8 @@ public class MeowIdle : IMod
     Texture2D? _icon;
 
     volatile bool _idleCheck;        // an action stopped: look on the next frame (or offline tick)
+    volatile bool _idleSoon;         // ...and look again one frame later, so other mods (Meow Runecraft moving
+                                     // on to its next rune or to mining) go first
     volatile bool _majorCheck;       // a constellation reached a major node: maybe study the next one
     Activity? _started;              // what we last started (switched only while it is still what's running)
     string? _notified;               // the last activity a notice named: the same one again is not posted
@@ -143,7 +147,7 @@ public class MeowIdle : IMod
             icon: () => _icon,
             open: ShowWindow,
             enabled: () => _settings.ConfirmExit || _settings.TrainWhenIdle);
-        MeowcoreApi.AddKey(ctx, Title, ShowWindow, Key.F10);   // F10 opens and closes the window (changeable in F1)
+        MeowcoreApi.AddKey(ctx, Title, ShowWindow, Key.F6);   // F6 opens and closes the window (changeable in F1)
     }
 
     // ================= frame loop =================
@@ -151,7 +155,8 @@ public class MeowIdle : IMod
     void OnFrame()
     {
         if (_game == null || GameAccess.IsComputingOffline) return;
-        if (_idleCheck) { _idleCheck = false; TryTrain(); }
+        if (_idleSoon) { _idleSoon = false; TryTrain(); }
+        if (_idleCheck) { _idleCheck = false; _idleSoon = Idle; }   // still nothing running: train next frame
         if (_majorCheck) { _majorCheck = false; NextMajor(); }
     }
 
@@ -159,11 +164,17 @@ public class MeowIdle : IMod
     void OfflineTick(Game game)
     {
         if (_majorCheck) { _majorCheck = false; NextMajor(); }
+        if (_idleSoon && !_offlineRetried)
+        {
+            _idleSoon = false;
+            if (!Idle) return;   // something else started it again (Meow Runecraft, say)
+            _offlineRetried = true;
+            TryTrain(offline: true);
+            return;
+        }
         if (!_idleCheck || _offlineRetried) return;
         _idleCheck = false;
-        if (!Idle) return;   // switched to something else (a stop then a start): not a real stop
-        _offlineRetried = true;
-        TryTrain(offline: true);
+        _idleSoon = Idle;    // switched to something else (a stop then a start): not a real stop
     }
 
     void OnCharacterOpened(Game game)
@@ -178,7 +189,7 @@ public class MeowIdle : IMod
         }
         catch (Exception ex) { _ctx.Log($"Could not watch your actions (game updated?): {ex.Message}"); _actions = null; }
         _skills = LoadSkills(game);
-        _icon ??= Ui.LoadTexture("res://Assets/NPCs/Cat.png");
+        _icon ??= Ui.LoadTexture("res://Assets/Items/SandsofTime.png");   // an hourglass
         HookPauseMenu();
         TryTrain();   // opened before offline progress: train through it
     }
@@ -198,7 +209,7 @@ public class MeowIdle : IMod
         _started = null;
         _majorCheck = false;
         _skills = new();
-        _idleCheck = false;
+        _idleCheck = _idleSoon = false;
         _offlineRetried = false;
         _notified = null;
     }
@@ -332,6 +343,7 @@ public class MeowIdle : IMod
                         })
                     {
                         Shown = () => Met(a.Animal.DisplayRequirements) && Met(a.Location?.Location?.DisplayRequirements),
+                        Note = () => Met(a.Animal.TraplessRequirements) ? null : "Trapless hunting not unlocked",
                         PerHour = i => a.Stats.Products.Values.Select(n => n.Value).Where(x => ReferenceEquals(x.Item, i))
                             .Sum(x => x.Chance * x.Quantity) * Catches(),
                         Level = Level(a.Animal.Requirements),
@@ -819,6 +831,7 @@ public class MeowIdle : IMod
         if (_game == null) return;
         if (_win is not { Valid: true }) BuildWindow();
         _checks.Refresh();
+        DimTraining();
         FillSkills();
         ShowList();
         MeowcoreApi.CloseMenu();
@@ -842,8 +855,11 @@ public class MeowIdle : IMod
         body.AddThemeConstantOverride("separation", 10);
 
         _checks.Clear();
-        body.AddChild(_checks.Add("Ask before exiting while idle", () => _settings.ConfirmExit, v => { _settings.ConfirmExit = v; SaveSettings(); }));
-        body.AddChild(_checks.Add("Train when idle", () => _settings.TrainWhenIdle, v => { _settings.TrainWhenIdle = v; SaveSettings(); }));
+        var top = new HBoxContainer();
+        top.AddThemeConstantOverride("separation", 16);
+        body.AddChild(Ui.Indent(top, 8));
+        top.AddChild(_checks.Add("Train when idle", () => _settings.TrainWhenIdle, v => { _settings.TrainWhenIdle = v; SaveSettings(); DimTraining(); }));
+        top.AddChild(_checks.Add("Show notifications", () => _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); }));
 
         PanelContainer panel = Ui.CardPanel();
         var box = new VBoxContainer();
@@ -851,6 +867,8 @@ public class MeowIdle : IMod
         box.CustomMinimumSize = new Vector2(440, 0);
         panel.AddChild(Ui.Indent(box, 8, 6, 8, 8));
         body.AddChild(panel);
+        _trainParts.Clear();
+        _trainParts.Add(panel);
         _skillBox = Dropdown();
         _skillBox.ItemSelected += i => SkillPicked((int)i);
         box.AddChild(_skillBox);
@@ -862,7 +880,7 @@ public class MeowIdle : IMod
         how.CustomMinimumSize = new Vector2(200, 0);
         box.AddChild(how);
 
-        body.AddChild(_checks.Add("Notify when it starts training", () => _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); }));
+        body.AddChild(_checks.Add("Ask before exiting while idle", () => _settings.ConfirmExit, v => { _settings.ConfirmExit = v; SaveSettings(); }));
         Label note = Ui.Dim("Idle means no skill or combat running.");
         note.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         note.CustomMinimumSize = new Vector2(200, 0);
@@ -878,6 +896,15 @@ public class MeowIdle : IMod
         [PriorityMastery] = "Mastery tasks: easiest unfinished Mastery Guild task first, then the one closest to done.",
         [PriorityMajors] = "Least majors first, starting at highest XP / hour",
     };
+
+    readonly List<Control> _trainParts = new();   // everything under "Train when idle"
+
+    // Train when idle off: what's under it is grayed out (still changeable, for when it's turned on).
+    void DimTraining()
+    {
+        foreach (Control c in _trainParts)
+            if (GodotObject.IsInstanceValid(c)) c.Modulate = new Color(1, 1, 1, _settings.TrainWhenIdle ? 1f : 0.45f);
+    }
 
     static OptionButton Dropdown()
     {
@@ -940,13 +967,20 @@ public class MeowIdle : IMod
 
         var byId = skill.Activities.ToDictionary(a => a.Id);
         _list.AddChild(new PriorityIcons(p.Order, p.Disabled, id =>
-            byId.TryGetValue(id, out Activity? a) && SafeShown(a) ? new PriorityIcons.Entry(id, a.Icon, a.Name, Dim: !SafeUnlocked(a)) : null,
+            byId.TryGetValue(id, out Activity? a) && SafeShown(a) ? new PriorityIcons.Entry(id, a.Icon, Tooltip(a), Dim: !SafeUnlocked(a)) : null,
             SaveSettings, columns: 10).Root);
         if (Ids.Local(skill.Id) == "Hunting")
             _list.AddChild(Ui.Check("Use bait", _settings.UseBait, v => { _settings.UseBait = v; SaveSettings(); }));
         if (Ids.Local(skill.Id) == "Fishing")
             _list.AddChild(Ui.Check("Use bait", _settings.FishingBait, v => { _settings.FishingBait = v; SaveSettings(); }));
         _win?.Fit();
+    }
+
+    static string Tooltip(Activity a)
+    {
+        string? note = null;
+        try { note = a.Note(); } catch { }
+        return note == null ? a.Name : a.Name + "\n" + note;
     }
 
     static bool SafeShown(Activity a)

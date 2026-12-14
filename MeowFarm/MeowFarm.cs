@@ -189,6 +189,7 @@ public partial class MeowFarm : IMod
         if (_checkFarm && _win is not { Valid: true, Visible: true })   // waits while the settings are being changed
         {
             _checkFarm = false;
+            FollowSeeds();
             PickSeeds(farm);
             Toolbelt.Equip();
             PlantEmptyPlots(farm);
@@ -209,6 +210,7 @@ public partial class MeowFarm : IMod
         if (_checkFarm)
         {
             _checkFarm = false;
+            FollowSeeds();
             PickSeeds(farm);
             Toolbelt.Equip();
             PlantEmptyPlots(farm);
@@ -1121,7 +1123,8 @@ public partial class MeowFarm : IMod
     {
         foreach (ActiveFarmingPlot plot in cat.Plots)
         {
-            EventHandler<FarmingPlotRecipeEventArgs> planted = (_, _) => ApplySwitches(cat, plot);   // at once: the game waters right after
+            // at once: the game waters right after. All its plots: that may have used your last seed.
+            EventHandler<FarmingPlotRecipeEventArgs> planted = (_, _) => { foreach (ActiveFarmingPlot p in cat.Plots) ApplySwitches(cat, p); };
             EventHandler<ValueChangedEventArgs<ActiveFarmingRecipe>> selected = (_, _) => ApplySwitches(cat, plot);
             EventHandler<ValueChangedEventArgs<bool>> toggled = (_, _) =>
             {
@@ -1168,10 +1171,27 @@ public partial class MeowFarm : IMod
         CategorySettings s = Category(cat);
         foreach (Automation a in Automations.Where(a => a.Applies(cat.Data)))
         {
-            if (!s.Switches.TryGetValue(a.Name, out bool on) || !Switched(plot, a) || a.Get(plot) == on) continue;
+            if (!s.Switches.TryGetValue(a.Name, out bool on) || !Switched(plot, a)) continue;
+            if (on && ReferenceEquals(a, Automations[0]) && !HasSeeds(cat)) on = false;   // no seeds: the game's plant would fail
+            if (a.Get(plot) == on) continue;
             try { a.Set(plot, on); }
             catch (Exception ex) { _ctx.Log($"{a.Name} for {cat.Data.Id} failed: {ex.Message}"); }
         }
+    }
+
+    // Auto Plant is off on a plot type's plots while you have none of its seeds you could plant (the button stays on),
+    // and back on when one arrives (a seed gained asks for a pass).
+    void FollowSeeds()
+    {
+        foreach (ActiveFarmingCategory cat in _categories)
+            foreach (ActiveFarmingPlot plot in cat.Plots) ApplySwitches(cat, plot);
+    }
+
+    bool HasSeeds(ActiveFarmingCategory cat)
+    {
+        if (_watched is not { } farm || cat.Plots.FirstOrDefault(p => p.IsPurchased) is not { } plot) return true;
+        try { return cat.Recipes.Any(r => CanPlant(farm, plot, r)); }
+        catch { return true; }   // can't tell: leave it to the game
     }
 
     // The automation icons show the plots as they are now, also while the window is open.

@@ -87,7 +87,7 @@ public class MeowOpen : IMod
             icon: FirstOpenableIcon,
             open: ShowWindow,
             enabled: () => _settings.Enabled);   // the menu entry is green while auto open is on, grey while off
-        MeowcoreApi.AddKey(ctx, Title, ShowWindow, Key.F7);   // F7 opens and closes the window (changeable in F1)
+        MeowcoreApi.AddKey(ctx, Title, ShowWindow, Key.F8);   // F8 opens and closes the window (changeable in F1)
     }
 
     // ================= frame loop =================

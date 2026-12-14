@@ -74,7 +74,7 @@ public class MeowBury : IMod
             icon: FirstIcon,
             open: ShowWindow,
             enabled: () => _settings.Enabled);   // green while auto bury is on, grey while off
-        MeowcoreApi.AddKey(ctx, Title, ShowWindow, Key.F8);   // F8 opens and closes the window (changeable in F1)
+        MeowcoreApi.AddKey(ctx, Title, ShowWindow, Key.F9);   // F9 opens and closes the window (changeable in F1)
     }
 
     // ================= frame loop =================
