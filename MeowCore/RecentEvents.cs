@@ -77,7 +77,8 @@ public static class RecentEvents
     public static string ItemIcon(Item item) => Icon(item.Icon);
 
     /// <summary>Any texture inline (a currency's icon, say), sized like the game's own entries ("" if null or
-    /// not loaded from a file). A no-break space follows it, so it never wraps away from the word after it.</summary>
+    /// not loaded from a file). A no-break space follows it. The label can still wrap right after an inline image,
+    /// so put an icon at the start of a line where that matters.</summary>
     public static string Icon(Texture2D? texture)
     {
         string? path = texture?.ResourcePath;

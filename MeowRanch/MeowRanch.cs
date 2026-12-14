@@ -252,24 +252,31 @@ public partial class MeowRanch : IMod
         catch (Exception ex) { _ctx.Log($"Repair All failed: {ex.Message}"); }
     }
 
-    // A Recent Events notice, once, when an enclosure is due but nothing can be paid for: what the repair needs,
-    // e.g. "Land 2 is below 75% and requires 2x Runite Bar." (plain text; the game's own entry can't be changed).
+    // A Recent Events notice, once, when an enclosure is due but nothing can be paid for: what the repair needs, each
+    // with its icon, e.g. "Land 2 is below 75% and requires [icon] 2x Runite Bar." (the game's own entry can't be changed).
     void RepairNotice(RanchingPassiveComponent ranch, ActiveRanchingEnclosure enclosure)
     {
         if (_repairWarned || _game == null) return;
         _repairWarned = true;
         if (!_settings.ShowNotifications) return;
         using CostTracker costs = ranch.GetRepairCostTracker(enclosure.CurrentEnclosure.Costs, enclosure.Maintenance);
-        var needs = costs.Items.Select(i => ItemText.Count(i.Item, i.Quantity))
-            .Concat(costs.Currencies.Select(c => $"{c.Quantity:N0} {c.Currency.DisplayNameShort?.Text ?? c.Currency.DisplayName.Text}"))
+        var needs = costs.Items.Select(i => (icon: i.Item.Icon, text: ItemText.Count(i.Item, i.Quantity)))
+            .Concat(costs.Currencies.Select(c => (icon: c.Currency.Icon,
+                text: $"{c.Quantity:N0} {c.Currency.DisplayNameShort?.Text ?? c.Currency.DisplayName.Text}")))
             .ToList();
         string land = enclosure.ActiveLand?.Land.DisplayName.Text ?? "An enclosure";
+        string start = $"{land} is below {_settings.RepairBelow}%";
+        string plain = needs.Count == 0
+            ? $"{start} and can't be repaired."
+            : $"{start} and requires {string.Join(" and ", needs.Select(n => n.text))}.";
         string text = needs.Count == 0
-            ? $"{land} is below {_settings.RepairBelow}% and can't be repaired."
-            : $"{land} is below {_settings.RepairBelow}% and requires {string.Join(" and ", needs)}.";
+            ? RecentEvents.Escape(plain)
+            : $"{RecentEvents.Escape(start)} and requires "
+                + $"{string.Join(" and ", needs.Select(n => RecentEvents.Icon(n.icon) + RecentEvents.Escape(n.text)))}.";
+        // the list shows icons only inline (the entry's own icon is for the rare-event popup)
         Texture2D? icon = costs.Items.FirstOrDefault(i => i.MaxAffordable < 1)?.Item.Icon
             ?? costs.Currencies.FirstOrDefault(c => c.MaxAffordable < 1)?.Currency.Icon;
-        RecentEvents.Notice(_game, Title, text, icon ?? _icon, _ctx.Log);
+        if (!RecentEvents.Post(_game, Title, text, icon ?? _icon, log: _ctx.Log)) Ui.Toast(plain, icon ?? _icon);
     }
 
     // The cost of repairing one enclosure, from the game's own repair cost tracker.

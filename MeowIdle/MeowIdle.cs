@@ -1,0 +1,961 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using GamesByMalcs.Melvor2;
+using GamesByMalcs.Melvor2.Components.Actions;          // ActiveActionManager, ActionStoppedEventArgs, GainItemGoal
+using GamesByMalcs.Melvor2.Components.MasteryGuild;     // MasteryGuildComponent, ActiveMasteryGuildTask
+using GamesByMalcs.Melvor2.Components.Statistics;       // ItemStatisticCondition
+using GamesByMalcs.Melvor2.Core;                        // ValueChangedEventArgs
+using GamesByMalcs.Melvor2.Data.Items;                  // Item
+using GamesByMalcs.Melvor2.Stats.Nodes;                 // ValuesStatNode
+using GamesByMalcs.Melvor2.Conditions;                  // ConditionGroup
+using GamesByMalcs.Melvor2.Components.Experience;       // LevelCondition
+using GamesByMalcs.Melvor2.Entities.Astrology;          // AstrologyEntity, ActiveAstrologyConstellation
+using GamesByMalcs.Melvor2.Entities.Astrology.Conditions;   // ConstellationKnowledgeCondition
+using GamesByMalcs.Melvor2.Entities.Astrology.Goals;    // StudyConstellationGoal
+using GamesByMalcs.Melvor2.Entities.Fishing;            // FishingEntity, ActiveFishingRecipe, FishRecipeGoal
+using GamesByMalcs.Melvor2.Entities.Hunting;            // HuntingEntity, ActiveHuntingAnimal
+using GamesByMalcs.Melvor2.Entities.Mining;             // MiningEntity, MiningRock
+using GamesByMalcs.Melvor2.Entities.Mining.Goals;       // MineRockGoal
+using GamesByMalcs.Melvor2.Entities.Woodcutting;        // WoodcuttingEntity, WoodcuttingTree
+using GamesByMalcs.Melvor2.Entities.Woodcutting.Goals;  // CutTreeGoal and the other tree goals
+using GamesByMalcs.Melvor2.GameMenus;                   // GameView
+using GamesByMalcs.Melvor2.GameMenus.PauseOverlay;      // PauseMenuOptions
+using Godot;
+using MelvorModLoader;
+using Meowcore;
+
+namespace MeowIdle;
+
+/// <summary>
+/// Meow Idle: two things for when your character is doing nothing (no skill or combat running; passive skills
+/// like Farming don't count, the game's own ActionManager.HasActiveAction).
+/// <para>Ask before exiting: the pause menu's Main Menu and Quit to Desktop buttons ask "are you sure?" first.
+/// The buttons' events (PauseMenuOptions.MainMenuPressed / QuitToDesktopPressed) get a check in front of the
+/// game's own handler; "Exit" then runs that handler, so saving is exactly the game's. Fail-safe: if anything is
+/// missing or throws (a game update), the button simply works as normal.</para>
+/// <para>Train when idle: when the last action stops and nothing else starts, the first activity on your chosen skill's
+/// priority list that you have unlocked (custom order, XP / hour, GP / hour, fewest in bank or Mastery tasks) is
+/// started with the same call its button makes (SelectTree, SelectRock, SetCurrentLocation + SelectRecipe, StudyConstellation).
+/// Only skills that need no materials. Also when a character opens (before offline progress is worked out), and
+/// once during the offline catch-up if the action stops there.</para>
+/// </summary>
+public class MeowIdle : IMod
+{
+    // ---------- settings (per character: mods\MeowIdle\settings.json) ----------
+    public sealed class Settings
+    {
+        public bool ConfirmExit { get; set; } = true;     // ask before Main Menu / Quit to Desktop while idle
+        public bool TrainWhenIdle { get; set; } = false;  // start the chosen activity when nothing is running
+        public string Skill { get; set; } = "";           // entity id, e.g. MelvorBase:Woodcutting
+        public Dictionary<string, Prefs> Skills { get; set; } = new();   // skill id -> its priority list
+        public bool ShowNotifications { get; set; } = true;
+        public bool UseBait { get; set; } = false;   // Hunting: the animal's Use bait checkbox, set this way at each start
+        public bool FishingBait { get; set; } = false;   // Fishing: pick a bait at each start (off: no bait)
+    }
+
+    public sealed class Prefs
+    {
+        public string Priority { get; set; } = PriorityCustom;
+        public List<string> Order { get; set; } = new();       // activity ids, first = highest
+        public List<string> Disabled { get; set; } = new();
+    }
+
+    const string PriorityCustom = "custom", PriorityXp = "xp", PriorityGp = "gp", PriorityLowest = "lowest", PriorityMastery = "mastery",
+        PriorityMajors = "majors";
+    static readonly (string id, string label)[] Priorities =
+    {
+        (PriorityCustom, "Custom order"),
+        (PriorityXp, "XP / hour"),
+        (PriorityGp, "GP / hour"),
+        (PriorityLowest, "Fewest in bank"),
+        (PriorityMastery, "Mastery tasks"),
+        (PriorityMajors, "Least majors"),   // Astrology only
+    };
+
+    const string Title = "Meow Idle";
+    const ulong RetryMs = 2000;   // an activity that stops by itself within this is not started again straight away
+
+    // one thing you can train. Source: the game's recipe or constellation (what Mastery tasks name). Xp and Gp: per hour,
+    // for ranking only. Products: what it gets you (none for Astrology). Start: what the skill's own button does.
+    // Majors: a constellation's major nodes reached, and how many it has (Astrology only). Running: it is the action now.
+    sealed record Activity(string Id, string Name, Texture2D? Icon, object Source, IReadOnlyList<Item> Products,
+        Func<double> Xp, Func<double> Gp, Func<bool> Unlocked, Action Start,
+        Func<(int reached, int total)>? Majors = null, Func<bool>? Running = null)
+    {
+        // Shown: the game shows it on the skill's page (hidden ones, like an area you haven't found, are left out).
+        public Func<bool> Shown { get; init; } = () => true;
+        // Level: the skill level it needs, for the default order. Extra: special items it can also get (treasure,
+        // gems, bird nests...), for Mastery tasks only.
+        public int Level { get; init; }
+        public IReadOnlyList<Item> Extra { get; init; } = Array.Empty<Item>();
+        // PerHour: how many of an item it gets you an hour, to pick between activities that give the same item
+        // (fishing spots that share a fish).
+        public Func<Item, double> PerHour { get; init; } = _ => 0;
+    }
+    // Complete: nothing left to reach (Astrology: every constellation's minor and major nodes). Grayed out, then skipped.
+    sealed record Skill(string Id, string Name, Texture2D? Icon, MasteryGuildComponent? Guild, List<Activity> Activities,
+        Func<bool>? Complete = null);
+
+    ModContext _ctx = null!;
+    CharacterSettings<Settings> _store = null!;
+    Settings _settings = new();
+    Game? _game;
+    ActiveActionManager? _actions;
+    EventHandler<ActionStoppedEventArgs>? _stoppedHandler;
+    List<Skill> _skills = new();
+    Texture2D? _icon;
+
+    volatile bool _idleCheck;        // an action stopped: look on the next frame (or offline tick)
+    volatile bool _majorCheck;       // a constellation reached a major node: maybe study the next one
+    Activity? _started;              // what we last started (switched only while it is still what's running)
+    string? _notified;               // the last activity a notice named: the same one again is not posted
+    readonly List<Action> _unhook = new();
+    bool _offlineRetried;            // during the catch-up, started again at most once
+    ulong _lastStart;                // when we last started the activity (Time.GetTicksMsec)
+
+    // the pause menu buttons we put a check in front of
+    sealed class Hooked { public PauseMenuOptions Options = null!; public FieldInfo Field = null!; public EventHandler? Original; public EventHandler Wrapper = null!; }
+    readonly List<Hooked> _hooked = new();
+    PauseMenuOptions? _watched;
+    Action? _unwatch;
+
+    // ui
+    IWin? _win;
+    IWin? _confirm;
+    Action? _proceed;                // what "Exit" runs: the game's own handler
+    OptionButton? _skillBox;
+    VBoxContainer? _list;            // the chosen skill's priority row and icons
+    readonly CheckBoxes _checks = new();
+
+    public void OnLoad(ModContext ctx)
+    {
+        _ctx = ctx;
+        _store = new CharacterSettings<Settings>(ctx.Directory);
+        ctx.Frame += OnFrame;
+        GameSession.Opened += OnCharacterOpened;
+        GameSession.Closed += OnCharacterClosed;
+        GameSession.OfflineTick += OfflineTick;
+        GameSession.OfflineEnded += _ => { _offlineRetried = false; _notified = null; };
+
+        MeowcoreApi.RegisterFeature("meowidle", Title, "Asks before exiting while idle, and trains a skill when you're doing nothing.",
+            icon: () => _icon,
+            open: ShowWindow,
+            enabled: () => _settings.ConfirmExit || _settings.TrainWhenIdle);
+        MeowcoreApi.AddKey(ctx, Title, ShowWindow, Key.F10);   // F10 opens and closes the window (changeable in F1)
+    }
+
+    // ================= frame loop =================
+    // Runs every frame, but only acts on the flag the game's ActionStopped event sets.
+    void OnFrame()
+    {
+        if (_game == null || GameAccess.IsComputingOffline) return;
+        if (_idleCheck) { _idleCheck = false; TryTrain(); }
+        if (_majorCheck) { _majorCheck = false; NextMajor(); }
+    }
+
+    // During the offline catch-up (game thread): if the action stopped, start the activity again, once.
+    void OfflineTick(Game game)
+    {
+        if (_majorCheck) { _majorCheck = false; NextMajor(); }
+        if (!_idleCheck || _offlineRetried) return;
+        _idleCheck = false;
+        if (!Idle) return;   // switched to something else (a stop then a start): not a real stop
+        _offlineRetried = true;
+        TryTrain(offline: true);
+    }
+
+    void OnCharacterOpened(Game game)
+    {
+        _game = game;
+        _settings = _store.Load(game);
+        try
+        {
+            _actions = game.ActionManager;
+            _stoppedHandler = (_, _) => _idleCheck = true;
+            _actions.ActionStopped += _stoppedHandler;
+        }
+        catch (Exception ex) { _ctx.Log($"Could not watch your actions (game updated?): {ex.Message}"); _actions = null; }
+        _skills = LoadSkills(game);
+        _icon ??= Ui.LoadTexture("res://Assets/NPCs/Cat.png");
+        HookPauseMenu();
+        TryTrain();   // opened before offline progress: train through it
+    }
+
+    void OnCharacterClosed(Game game)
+    {
+        if (_win is { Valid: true, Visible: true }) _win.Close();
+        if (_confirm is { Valid: true, Visible: true }) _confirm.Close();
+        _proceed = null;
+        if (_actions != null && _stoppedHandler != null) _actions.ActionStopped -= _stoppedHandler;
+        _actions = null;
+        _stoppedHandler = null;
+        UnhookPauseMenu();
+        _game = null;
+        foreach (Action undo in _unhook) undo();
+        _unhook.Clear();
+        _started = null;
+        _majorCheck = false;
+        _skills = new();
+        _idleCheck = false;
+        _offlineRetried = false;
+        _notified = null;
+    }
+
+    void SaveSettings()
+    {
+        if (_game != null) _store.Save(_game, _settings);
+    }
+
+    bool Idle => _actions is { } a && !a.HasActiveAction;
+
+    // ================= train when idle =================
+    // The skills that need no materials, and what each one's own button calls to start an activity.
+    List<Skill> LoadSkills(Game game)
+    {
+        var skills = new List<Skill>();
+        List<object> entities;
+        try { entities = game.Entities.GetAllObjects().Cast<object>().ToList(); }
+        catch (Exception ex) { _ctx.Log($"Could not read the skills: {ex.Message}"); return skills; }
+
+        void Add(string what, Func<Skill?> make)
+        {
+            try { if (make() is { Activities.Count: > 0 } s) skills.Add(s); }
+            catch (Exception ex) { _ctx.Log($"Could not read {what} (game updated?): {ex.Message}"); }
+        }
+
+        Add("Woodcutting", () => entities.OfType<WoodcuttingEntity>().FirstOrDefault() is not { } wc ? null
+            : new Skill(wc.Id, wc.DisplayName.Text, Ui.LoadTexture(wc.IconPath), wc.MasteryGuild,
+                // the game lists them lowest level first: reversed, so the default order is highest first
+                MainPage(wc.Action.Trees.Values, t => t.Category).Reverse().Select(t =>
+                {
+                    // XP and logs come when the tree falls, after about one hit per health point
+                    double Falls() => 3_600_000.0 / (t.Stats.Interval.Value * Math.Max(1, t.Stats.MaxHealth.Value));
+                    return new Activity(t.Recipe.Id, t.Recipe.DisplayName.Text, t.Recipe.Icon, t.Recipe, Made(t.Recipe.Product?.Item),
+                        () => t.Stats.Experience.XpToAdd.Value * Falls(),
+                        () => t.Stats.ProductQuantity.Value * Price(t.Recipe.Product?.Item) * Falls(),
+                        () => t.Recipe.Requirements?.AreMet != false,
+                        () => wc.Action.SelectTree(t))       // the tree's button
+                    {
+                        Shown = () => Met(t.Recipe.DisplayRequirements),
+                        PerHour = i => ReferenceEquals(i, t.Recipe.Product?.Item) ? t.Stats.ProductQuantity.Value * Falls() : 0,
+                        Level = Level(t.Recipe.Requirements),
+                        Extra = Items(t.Stats.OnHitItemChances).Concat(Items(t.Stats.OnCutItemChances)).ToList(),
+                    };
+                }).ToList()));
+
+        Add("Mining", () => entities.OfType<MiningEntity>().FirstOrDefault() is not { } mine ? null
+            : new Skill(mine.Id, mine.DisplayName.Text, Ui.LoadTexture(mine.IconPath), mine.MasteryGuild,
+                MainPage(mine.Action.Rocks.Values, r => r.Category).Reverse().Select(r =>
+                {
+                    double Hits() => 3_600_000.0 / r.Stats.Interval.Value;
+                    return new Activity(r.Recipe.Id, r.Recipe.DisplayName.Text, r.Recipe.Icon, r.Recipe, Made(r.Recipe.Product?.Item),
+                        () => r.Stats.Experience.XpToAdd.Value * Hits(),
+                        () => r.Stats.ProductQuantity.Value * Price(r.Recipe.Product?.Item) * Hits(),
+                        () => r.Recipe.Requirements?.AreMet != false,
+                        () => mine.Action.SelectRock(r))     // the rock's button
+                    {
+                        Shown = () => Met(r.Recipe.DisplayRequirements),
+                        PerHour = i => ReferenceEquals(i, r.Recipe.Product?.Item) ? r.Stats.ProductQuantity.Value * Hits() : 0,
+                        Level = Level(r.Recipe.Requirements),
+                        Extra = Items(r.Stats.OnHitItemChances).ToList(),
+                    };
+                }).ToList()));
+
+        Add("Fishing", () => entities.OfType<FishingEntity>().FirstOrDefault() is not { } fish ? null
+            : new Skill(fish.Id, fish.DisplayName.Text, Ui.LoadTexture(fish.IconPath), fish.MasteryGuild,
+                fish.Action.Recipes.Values.Reverse().Select(r =>
+                {
+                    var table = r.Recipe.RandomProducts;
+                    double Casts()
+                    {
+                        var (min, max) = r.Stats.Interval.Value;
+                        return 3_600_000.0 / ((min + max) / 2);
+                    }
+                    // the spot's most valuable fish as its icon
+                    Texture2D? icon = table.Items.Where(x => x.Item != null).OrderByDescending(x => Price(x.Item))
+                        .FirstOrDefault()?.Item.Icon ?? r.Recipe.Icon;
+                    return new Activity(r.Recipe.Id, r.Recipe.DisplayName.Text, icon, r.Recipe,
+                        table.Items.Select(p => p.Item).ToList(),
+                        () => r.Stats.Experience.XpToAdd.Value * Casts(),
+                        // fish (with the best priority fish, if unlocked here) plus special items, per cast
+                        () => (FishGp(r, BestPriority(r)) + SpecialGp(r)) * Casts(),
+                        () => r.Recipe.Requirements?.AreMet != false,
+                        () =>
+                        {
+                            // the location's button, the spot's Start button, then its priority fish and the bait menu
+                            if (fish.Action.CurrentLocation != r.ActiveLocation) fish.Action.SetCurrentLocation(r.ActiveLocation);
+                            fish.Action.SelectRecipe(r);
+                            PickPriorityFish(fish, r);
+                            PickBait(fish, r);
+                        })
+                    {
+                        Shown = () => Met(r.Recipe.DisplayRequirements) && Met(r.ActiveLocation?.Location?.DisplayRequirements),
+                        PerHour = i => ItemPerCast(r, i) * Casts(),
+                        Level = Level(r.Recipe.Requirements),
+                        Extra = r.Recipe.SpecialProducts.Select(x => x.Item).Where(i => i != null).ToList(),
+                    };
+                }).ToList()));
+
+        // Hunting: only animals that can be hunted trapless (no traps used up), once trapless is unlocked for them
+        Add("Hunting", () => entities.OfType<HuntingEntity>().FirstOrDefault() is not { } hunt ? null
+            : new Skill(hunt.Id, hunt.DisplayName.Text, Ui.LoadTexture(hunt.IconPath), hunt.MasteryGuild,
+                hunt.Action.Animals.Values.Where(a => a.Animal.EnableTrapless).Reverse().Select(a =>
+                {
+                    // one catch: the tracking steps (each may fail and be tried again), then the trap attempt
+                    double Catches()
+                    {
+                        HuntingActionStats st = a.Stats;
+                        var (minSteps, maxSteps) = st.TrackingSteps.Value;
+                        var (minTrack, maxTrack) = st.TrackingInterval.Value;
+                        var (minTrap, maxTrap) = st.TrappingInterval.Value;
+                        double ms = (minSteps + maxSteps) / 2.0 * (minTrack + maxTrack) / 2 / Math.Max(0.01, st.TrackingSuccessChance.Value)
+                            + (minTrap + maxTrap) / 2 / Math.Max(0.01, st.TrappingSuccessChance.Value);
+                        return 3_600_000.0 / ms;
+                    }
+                    return new Activity(a.Animal.Id, a.Animal.DisplayName.Text, a.Animal.Icon, a.Animal,
+                        a.Animal.Products.Select(x => x.Item).Where(i => i != null).ToList(),
+                        () => a.Stats.Experience.XpToAdd.Value * Catches(),
+                        () => a.Stats.Products.Values.Select(n => n.Value).Sum(x => x.Chance * x.Quantity * Price(x.Item)) * Catches(),
+                        () => HuntingActionComponent.AreLocationRequirementsMet(a.Location)
+                              && HuntingActionComponent.AreAnimalRequirementsMet(a)
+                              && a.Animal.TraplessRequirements?.AreMet != false,
+                        () =>
+                        {
+                            // the location's button, the animal's button, its Trapless checkbox, then Start Tracking
+                            if (hunt.Action.SelectedLocation != a.Location) hunt.Action.SelectLocation(a.Location);
+                            if (hunt.Action.SelectedAnimal != a) hunt.Action.SelectAnimal(a);
+                            if (!a.TraplessEnabled) a.EnableTrapless();
+                            if (a.UseBait != _settings.UseBait) a.ToggleBaitUsage(_settings.UseBait);   // its Use bait checkbox
+                            hunt.Action.StartTracking();
+                        })
+                    {
+                        Shown = () => Met(a.Animal.DisplayRequirements) && Met(a.Location?.Location?.DisplayRequirements),
+                        PerHour = i => a.Stats.Products.Values.Select(n => n.Value).Where(x => ReferenceEquals(x.Item, i))
+                            .Sum(x => x.Chance * x.Quantity) * Catches(),
+                        Level = Level(a.Animal.Requirements),
+                        Extra = a.Animal.SurveyingProducts.Select(x => x.Item).Where(i => i != null).ToList(),
+                    };
+                }).ToList()));
+
+        Add("Astrology", () => entities.OfType<AstrologyEntity>().FirstOrDefault() is not { } astro ? null
+            : new Skill(astro.Id, astro.DisplayName.Text, Ui.LoadTexture(astro.IconPath), astro.MasteryGuild,
+                astro.Action.ActiveConstellations.Values.Reverse().Select(c =>
+                {
+                    // reaching a major node: for "Least majors", maybe on to the next constellation
+                    // and the last node reached: Astrology complete, on to Mining
+                    EventHandler<ValueChangedEventArgs<int>> major = (_, _) => _majorCheck = true;
+                    c.AvailableMajorNodeCountChanged += major;
+                    c.AvailableMinorNodeCountChanged += major;
+                    _unhook.Add(() => { c.AvailableMajorNodeCountChanged -= major; c.AvailableMinorNodeCountChanged -= major; });
+                    return new Activity(c.Constellation.Id, c.Constellation.DisplayName.Text, c.Constellation.Icon, c.Constellation,
+                        Array.Empty<Item>(),
+                        () => c.Stats.Experience.XpToAdd.Value * 3_600_000.0 / c.Stats.Interval.Value,
+                        () => 0,
+                        () => AstrologyActionComponent.AreConstellationRequirementsMet(c),
+                        () => astro.Action.StudyConstellation(c),   // the Study button
+                        () => (c.AvailableMajorNodeCount, c.Constellation.MajorNodes.Count),
+                        () => astro.Action.IsStarted && astro.Action.StudiedConstellation == c)
+                    {
+                        Shown = () => Met(c.Constellation.DisplayRequirements),
+                        Level = Level(c.Constellation.Requirements),
+                    };
+                }).ToList(),
+                () => astro.Action.ActiveConstellations.Values.All(c =>
+                    c.AvailableMajorNodeCount >= c.Constellation.MajorNodes.Count
+                    && c.AvailableMinorNodeCount >= c.Constellation.MinorNodes.Count)));
+
+        return skills;
+    }
+
+    // Only the trees or rocks of the page's main list (the category with the most of them): quest targets and the
+    // like, in their own categories, are never trained.
+    static IEnumerable<T> MainPage<T, TCategory>(IEnumerable<T> all, Func<T, TCategory?> category) where TCategory : class
+    {
+        List<T> list = all.ToList();
+        TCategory? main = list.Select(category).Where(c => c != null).GroupBy(c => c).OrderByDescending(g => g.Count())
+            .FirstOrDefault()?.Key;
+        return main == null ? list : list.Where(x => ReferenceEquals(category(x), main));
+    }
+
+    static bool Met(ConditionGroup? group)
+    {
+        try { return group?.AreMet != false; } catch { return true; }
+    }
+
+    // the highest skill level among the requirements (0: none)
+    static int Level(ConditionGroup? group)
+    {
+        try { return group?.Conditions.OfType<LevelCondition>().Select(c => c.Level).DefaultIfEmpty(0).Max() ?? 0; }
+        catch { return 0; }
+    }
+
+    static IEnumerable<Item> Items(ValuesStatNode<ItemQuantityChance>? node)
+    {
+        try { return node?.Values.Select(v => v.Value?.Item).OfType<Item>().ToList() ?? new List<Item>(); }
+        catch { return Array.Empty<Item>(); }
+    }
+
+    // ---------- Fishing: priority fish and bait ----------
+    // Gold per cast from fish. A priority fish gets an extra roll first: the table is rolled once more, and if it
+    // lands on the priority fish you get that; otherwise the normal roll happens.
+    static double FishGp(ActiveFishingRecipe r, Item? priority)
+    {
+        var table = r.Recipe.RandomProducts;
+        double total = Math.Max(1, table.TotalWeight), fishChance = r.Stats.FishChance.Value;
+        double normal = table.Items.Sum(p => p.Weight / total * (p.MinQuantity + p.MaxQuantity) / 2.0 * Price(p.Item));
+        if (priority == null || table.Items.FirstOrDefault(p => ReferenceEquals(p.Item, priority)) is not { } prio)
+            return fishChance * normal;
+        double first = fishChance * prio.Weight / total;
+        return first * (prio.MinQuantity + prio.MaxQuantity) / 2.0 * Price(prio.Item) + (1 - first) * fishChance * normal;
+    }
+
+    // How many of an item one cast gets you on average: a fish (made the priority fish here if you can), or a
+    // special item.
+    static double ItemPerCast(ActiveFishingRecipe r, Item item)
+    {
+        var table = r.Recipe.RandomProducts;
+        double total = Math.Max(1, table.TotalWeight), fishChance = r.Stats.FishChance.Value;
+        if (table.Items.FirstOrDefault(p => ReferenceEquals(p.Item, item)) is { } fish)
+        {
+            double each = fish.Weight / total, quantity = (fish.MinQuantity + fish.MaxQuantity) / 2.0;
+            double first = CanPrioritise(r) ? fishChance * each : 0;   // the priority fish's extra roll
+            return (first + (1 - first) * fishChance * each) * quantity;
+        }
+        try
+        {
+            return r.Stats.SpecialProductChances.Values.Select(n => n.Value)
+                .Where(x => ReferenceEquals(x.Item, item)).Sum(x => x.Chance * x.Quantity);
+        }
+        catch { return 0; }
+    }
+
+    // Gold per cast from special items (treasure and the like).
+    static double SpecialGp(ActiveFishingRecipe r)
+    {
+        try { return r.Stats.SpecialProductChances.Values.Select(n => n.Value).Sum(x => x.Chance * x.Quantity * Price(x.Item)); }
+        catch { return 0; }
+    }
+
+    static bool CanPrioritise(ActiveFishingRecipe r) => Met(r.Recipe.Location?.PriorityRequirements);
+
+    // The priority fish worth the most gold per cast (null: priority fish not unlocked at this spot).
+    static Item? BestPriority(ActiveFishingRecipe r) => !CanPrioritise(r) ? null
+        : r.Recipe.RandomProducts.Items.Select(p => p.Item).Where(i => i != null)
+            .OrderByDescending(i => FishGp(r, i)).FirstOrDefault();
+
+    // The spot's priority fish button, by your sort: fewest in bank, a Mastery task's fish, else the most gold.
+    void PickPriorityFish(FishingEntity fish, ActiveFishingRecipe r)
+    {
+        try
+        {
+            if (!CanPrioritise(r)) return;
+            List<Item> fishes = r.Recipe.RandomProducts.Items.Select(p => p.Item).Where(i => i != null).ToList();
+            string sort = _settings.Skills.TryGetValue(fish.Id, out Prefs? p) ? p.Priority : PriorityCustom;
+            Item? pick = null;
+            if (sort == PriorityLowest) pick = fishes.OrderBy(i => GameBank.Quantity(i)).FirstOrDefault();
+            else if (sort == PriorityMastery)
+                pick = Wants(fish.MasteryGuild).Where(w => w.named is Item i && fishes.Contains(i))
+                    .OrderBy(w => w.tier).ThenBy(w => w.left).Select(w => (Item)w.named).FirstOrDefault();
+            pick ??= BestPriority(r);
+            if (pick != null && !ReferenceEquals(r.PriorityProduct, pick)) r.SetPriorityProduct(pick);
+        }
+        catch (Exception ex) { _ctx.Log($"Could not set the priority fish: {ex.Message}"); }
+    }
+
+    // The bait menu. Off: no bait. On: Glowfin bait when special items are at least a quarter of the gold, otherwise
+    // the first you have of Giant, Basic, Mackerel.
+    void PickBait(FishingEntity fish, ActiveFishingRecipe r)
+    {
+        try
+        {
+            FishingBaitComponent baits = fish.BaitComponent;
+            Item? pick = null;
+            if (_settings.FishingBait)
+            {
+                static string Key(Item i) => new string(i.DisplayName.Singular.Where(char.IsLetter).ToArray()).ToLowerInvariant();
+                List<Item> owned = baits.BaitItems.Where(i => GameBank.Quantity(i) > 0).ToList();
+                Item? Find(string name) => owned.FirstOrDefault(i => Key(i).Contains(name));
+                double special = SpecialGp(r), all = special + FishGp(r, r.PriorityProduct);
+                if (all > 0 && special / all >= 0.25) pick = Find("glowfin");
+                pick ??= Find("giant") ?? Find("basic") ?? Find("mackerel");
+            }
+            if (!ReferenceEquals(baits.SelectedBait, pick)) baits.SelectBait(pick!);
+        }
+        catch (Exception ex) { _ctx.Log($"Could not pick the bait: {ex.Message}"); }
+    }
+
+    static Item[] Made(Item? item) => item == null ? Array.Empty<Item>() : new[] { item };
+    static double Price(Item? item) => item?.SellsFor?.Quantity ?? 0;
+
+    // ---------- the priority list ----------
+    // Your pick (Astrology to start with). A complete skill is skipped for Mining, then any other.
+    Skill? ChosenSkill()
+    {
+        Skill? Named(string local) => _skills.FirstOrDefault(s => Ids.Local(s.Id) == local);
+        Skill? chosen = _skills.FirstOrDefault(s => s.Id == _settings.Skill) ?? Named("Astrology");
+        if (chosen != null && !IsComplete(chosen)) return chosen;
+        return Named("Mining") is { } mining && !IsComplete(mining) ? mining
+            : _skills.FirstOrDefault(s => !IsComplete(s)) ?? chosen;
+    }
+
+    static bool IsComplete(Skill skill)
+    {
+        try { return skill.Complete?.Invoke() == true; } catch { return false; }
+    }
+
+    // A skill's saved list, with every activity on it (new ones are added at the end).
+    Prefs PrefsFor(Skill skill)
+    {
+        if (!_settings.Skills.TryGetValue(skill.Id, out Prefs? p))
+            _settings.Skills[skill.Id] = p = new Prefs { Priority = DefaultPriority(skill), Order = DefaultOrder(skill), Disabled = DefaultOff(skill) };
+        var known = new HashSet<string>(p.Order);
+        foreach (Activity a in skill.Activities) if (!known.Contains(a.Id)) p.Order.Add(a.Id);
+        return p;
+    }
+
+    // Starting choices: Fishing by GP / hour, Woodcutting fewest in bank, Astrology least majors,
+    // Hunting XP / hour, Mining custom order.
+    static string DefaultPriority(Skill skill) => Ids.Local(skill.Id) switch
+    {
+        "Fishing" => PriorityGp,
+        "Woodcutting" => PriorityLowest,
+        "Astrology" => PriorityMajors,
+        "Hunting" => PriorityXp,
+        _ => PriorityCustom,
+    };
+
+    // Highest level first; for Mining, Dense Coal then Coal at the top.
+    static List<string> DefaultOrder(Skill skill)
+    {
+        // highest level first (stable: same level keeps the game's order, reversed)
+        List<string> ids = skill.Activities.OrderByDescending(a => a.Level).Select(a => a.Id).ToList();
+        if (Ids.Local(skill.Id) != "Mining") return ids;
+        // matched by id or name ("DenseCoal", "Dense Coal Ore"...), so a small rename in the game still finds them
+        static string Key(string text) => new string(text.Where(char.IsLetter).ToArray()).ToLowerInvariant().Replace("ore", "");
+        bool Is(Activity a, string key) => Key(Ids.Local(a.Id)) == key || Key(a.Name) == key;
+        string? dense = skill.Activities.FirstOrDefault(a => Is(a, "densecoal"))?.Id;
+        string? coal = skill.Activities.FirstOrDefault(a => Is(a, "coal"))?.Id;
+        foreach (string? id in new[] { coal, dense }) if (id != null) { ids.Remove(id); ids.Insert(0, id); }
+        return ids;
+    }
+
+    // Off to start with: Mining's star and meteorite rocks (Golden Star, Meteorite, Star), which need sightings.
+    static List<string> DefaultOff(Skill skill)
+    {
+        if (Ids.Local(skill.Id) != "Mining") return new();
+        static string Key(string text) => new string(text.Where(char.IsLetter).ToArray()).ToLowerInvariant();
+        return skill.Activities.Where(a => Key(a.Name).Contains("star") || Key(a.Name).Contains("meteor")
+            || Key(Ids.Local(a.Id)).Contains("star") || Key(Ids.Local(a.Id)).Contains("meteor")).Select(a => a.Id).ToList();
+    }
+
+    // The activities that are switched on, in the order they should be tried. Sorting is stable: ties keep your order.
+    List<Activity> Ranked(Skill skill)
+    {
+        Prefs p = PrefsFor(skill);
+        var off = new HashSet<string>(p.Disabled);
+        var byId = skill.Activities.ToDictionary(a => a.Id);
+        List<Activity> list = p.Order.Where(id => !off.Contains(id) && byId.ContainsKey(id)).Select(id => byId[id])
+            .Where(SafeShown).ToList();
+        switch (p.Priority)
+        {
+            case PriorityXp: return list.OrderByDescending(a => Safe(a.Xp)).ToList();
+            case PriorityGp: return list.OrderByDescending(a => Safe(a.Gp)).ToList();
+            case PriorityLowest:
+            {
+                // what each one gets you that you have the fewest of; the same item from two (fishing spots that
+                // share a fish): the one that gets the most of it an hour
+                var fewest = list.ToDictionary(a => a, a => a.Products.OrderBy(i => GameBank.Quantity(i)).FirstOrDefault());
+                return list.OrderBy(a => fewest[a] is { } i ? (long)GameBank.Quantity(i) : long.MaxValue)
+                    .ThenByDescending(a => fewest[a] is { } i ? Safe(() => a.PerHour(i)) : 0).ToList();
+            }
+            case PriorityMajors:
+                // the fewest majors first, then the most XP / hour; all majors reached: last
+                return list.OrderBy(a => Majors(a) is { } m && m.reached < m.total ? m.reached : int.MaxValue)
+                    .ThenByDescending(a => Safe(a.Xp)).ToList();
+            case PriorityMastery:
+                var tasks = MasteryTasks(skill);
+                return list.OrderBy(a => tasks.TryGetValue(a.Id, out var t) ? t.tier : int.MaxValue)
+                    .ThenBy(a => tasks.TryGetValue(a.Id, out var t) ? t.left : double.MaxValue)
+                    .ThenByDescending(a => tasks.TryGetValue(a.Id, out var t) && t.item is { } i ? Safe(() => a.PerHour(i)) : 0).ToList();
+            default: return list;
+        }
+    }
+
+    static (int reached, int total)? Majors(Activity a)
+    {
+        try { return a.Majors?.Invoke(); } catch { return null; }
+    }
+
+    // A constellation reached a major node. With "Least majors", if what we started is still being studied, move on
+    // to the one now first on the list (its Study button stops this one and starts that one).
+    void NextMajor()
+    {
+        if (_game == null || !_settings.TrainWhenIdle || _started?.Running is not { } running || ChosenSkill() is not { } skill) return;
+        // Astrology just completed while we were studying: on to the next skill
+        bool moveOn = !skill.Activities.Contains(_started)
+            && _skills.FirstOrDefault(x => x.Activities.Contains(_started)) is { } from && IsComplete(from);
+        if (!moveOn && (PrefsFor(skill).Priority != PriorityMajors || !skill.Activities.Contains(_started))) return;
+        try
+        {
+            if (!running()) { _started = null; return; }   // you picked something else since: leave it
+            Activity? next = Ranked(skill).FirstOrDefault(a => a.Unlocked());
+            if (next == null || ReferenceEquals(next, _started)) return;
+            next.Start();
+            _started = next;
+            if (Notify(next))
+                RecentEvents.Post(_game, Title, moveOn
+                    ? $"Astrology complete. Now training:\n{RecentEvents.Icon(next.Icon)}{RecentEvents.Escape(next.Name)}."
+                    : $"Now studying for its next major:\n{RecentEvents.Icon(next.Icon)}{RecentEvents.Escape(next.Name)}", next.Icon, log: _ctx.Log);
+        }
+        catch (Exception ex) { _ctx.Log($"Could not move to the next constellation: {ex.Message}"); }
+    }
+
+    static double Safe(Func<double> rate)
+    {
+        try { double v = rate(); return double.IsFinite(v) ? v : 0; } catch { return 0; }
+    }
+
+    // ---------- Mastery tasks ----------
+    // Each activity's easiest unfinished Mastery Guild task that names it (its tree, rock, fishing spot or constellation,
+    // or an item it gets you), and how much that task still needs.
+    // Item: the item the task wants (null when it names the activity itself), so that between activities giving the
+    // same item (fishing spots that share a fish) the one getting the most of it an hour goes first.
+    static Dictionary<string, (int tier, double left, Item? item)> MasteryTasks(Skill skill)
+    {
+        var best = new Dictionary<string, (int tier, double left, Item? item)>();
+        foreach (var (named, tier, left) in Wants(skill.Guild))
+            foreach (Activity a in skill.Activities)
+            {
+                if (!ReferenceEquals(a.Source, named) && !(named is Item i && (a.Products.Contains(i) || a.Extra.Contains(i)))) continue;
+                if (!best.TryGetValue(a.Id, out var cur) || tier < cur.tier || (tier == cur.tier && left < cur.left))
+                    best[a.Id] = (tier, left, named as Item);
+            }
+        return best;
+    }
+
+    // What each unfinished Mastery Guild task names (a recipe, constellation or item), its tier and how much is left.
+    static List<(object named, int tier, double left)> Wants(MasteryGuildComponent? guild)
+    {
+        var wants = new List<(object, int, double)>();
+        if (guild == null) return wants;
+        foreach (ActiveMasteryGuildTask t in guild.ActiveTasks.Values)
+        {
+            try
+            {
+                if (t.IsComplete) continue;
+                object? goal = t.Task.Goal, condition = t.Task.ConditionGoal;
+                object? named = goal switch
+                {
+                    CutTreeGoal g => g.Recipe,
+                    DamageTreeGoal g => g.Recipe,
+                    DealDoubleDamageGoal g => g.Recipe,
+                    InstantCutGoal g => g.Recipe,
+                    MineRockGoal g => g.Recipe,
+                    EarlyBreakGoal g => g.Recipe,
+                    FishRecipeGoal g => g.Recipe,
+                    StudyConstellationGoal g => g.Constellation,
+                    GainItemGoal g => g.Item,
+                    _ => null,
+                };
+                double left = t.ActiveGoal is { } active ? Math.Max(0, active.MaxProgress - active.CurrentProgress) : 0;
+                if (named == null && condition is ItemStatisticCondition { Item: { } item, Statistic: { } stat } gain)
+                {
+                    named = item;
+                    left = Math.Max(0, gain.Value - stat.GetValue(item));
+                }
+                else if (named == null && condition is ConstellationKnowledgeCondition know)
+                {
+                    named = know.Constellation;
+                    left = know.Knowledge * (1 - Math.Clamp(know.ProgressPercent, 0, 1));
+                }
+                if (named != null) wants.Add((named, MasteryTiers.Of(t), left));   // a level task names nothing: left out
+            }
+            catch { }   // a task of a kind not understood here: left out
+        }
+        return wants;
+    }
+
+    // ================= train when idle =================
+    // Nothing running: start the chosen activity (only if you could start it by hand).
+    void TryTrain(bool offline = false)
+    {
+        if (_game == null || !_settings.TrainWhenIdle || !Idle || ChosenSkill() is not { } skill) return;
+        ulong now = Time.GetTicksMsec();
+        // it stopped by itself right away: don't loop (offline, the once-only rule does that instead)
+        if (!offline && _lastStart != 0 && now - _lastStart < RetryMs) return;
+        Activity? activity = null;
+        try
+        {
+            activity = Ranked(skill).FirstOrDefault(a => a.Unlocked());
+            if (activity == null) return;
+            _lastStart = now;
+            activity.Start();
+            _started = activity;
+        }
+        catch (Exception ex) { _ctx.Log($"Could not start {activity?.Name ?? skill.Name}: {ex.Message}"); return; }
+        if (Idle || !Notify(activity, offline)) return;
+        // the activity on its own line: the label can wrap right after an inline icon, splitting it from the name
+        string text = $"Nothing was running, so started:\n{RecentEvents.Icon(activity.Icon)}{RecentEvents.Escape(activity.Name)} ({RecentEvents.Escape(skill.Name)}).";
+        if (!RecentEvents.Post(_game, Title, text, activity.Icon ?? skill.Icon, log: _ctx.Log))
+            Ui.Toast($"Started {activity.Name} ({skill.Name})", activity.Icon);
+    }
+
+    // A notice only when it names a different activity than the last one, or during the offline catch-up
+    // (posted when you're back). Coming back from offline or reopening the character starts afresh.
+    bool Notify(Activity activity, bool offline = false)
+    {
+        if (!_settings.ShowNotifications || (!offline && _notified == activity.Id)) return false;
+        _notified = activity.Id;
+        return true;
+    }
+
+    // ================= ask before exiting =================
+    // Put a check in front of the game's handler on the pause menu's Main Menu and Quit to Desktop buttons. Each
+    // step is optional: anything not found is left as the game made it.
+    void HookPauseMenu()
+    {
+        try
+        {
+            if (GameAccess.FindNode<GameView>(Ui.Tree.Root) is not { } view) return;
+            if (GameAccess.FindNode<PauseMenuOptions>(view) is not { } options) return;
+            if (!ReferenceEquals(options, _watched))
+            {
+                _unwatch?.Invoke();
+                _watched = options;
+                Action visible = () => { if (GodotObject.IsInstanceValid(options) && options.Visible) Wrap(options); };
+                options.VisibilityChanged += visible;   // the menu opened: make sure the check is in place
+                _unwatch = () => { if (GodotObject.IsInstanceValid(options)) options.VisibilityChanged -= visible; };
+            }
+            Wrap(options);
+        }
+        catch (Exception ex) { _ctx.Log($"Could not find the pause menu (game updated?): {ex.Message}"); }
+    }
+
+    void Wrap(PauseMenuOptions options)
+    {
+        Wrap(options, "MainMenuPressed", "Main Menu");
+        Wrap(options, "QuitToDesktopPressed", "Quit to Desktop");
+    }
+
+    void Wrap(PauseMenuOptions options, string eventName, string button)
+    {
+        try
+        {
+            if (_hooked.Any(h => ReferenceEquals(h.Options, options) && h.Field.Name == eventName)) return;
+            FieldInfo? field = typeof(PauseMenuOptions).GetField(eventName, BindingFlags.Instance | BindingFlags.NonPublic);
+            if (field?.GetValue(options) is not EventHandler original) return;   // not there yet, or changed: leave it
+            var hooked = new Hooked { Options = options, Field = field, Original = original };
+            hooked.Wrapper = (sender, e) =>
+            {
+                bool asked = false;
+                try { asked = _settings.ConfirmExit && _game != null && Idle && Ask(button, () => original(sender, e)); }
+                catch (Exception ex) { _ctx.Log($"Exit check failed, exiting as normal: {ex.Message}"); asked = false; }
+                if (!asked) original(sender, e);   // not idle, turned off, or anything went wrong: the game's button
+            };
+            field.SetValue(options, hooked.Wrapper);
+            _hooked.Add(hooked);
+        }
+        catch (Exception ex) { _ctx.Log($"Could not add the exit check to {button}: {ex.Message}"); }
+    }
+
+    // Put the game's own handlers back (only where ours is still the one in place).
+    void UnhookPauseMenu()
+    {
+        foreach (Hooked h in _hooked)
+        {
+            try
+            {
+                if (GodotObject.IsInstanceValid(h.Options) && ReferenceEquals(h.Field.GetValue(h.Options), h.Wrapper))
+                    h.Field.SetValue(h.Options, h.Original);
+            }
+            catch { /* the menu is gone with the game screen */ }
+        }
+        _hooked.Clear();
+        _unwatch?.Invoke();
+        _unwatch = null;
+        _watched = null;
+    }
+
+    // The "are you sure?" window. True only if it is showing: otherwise the caller exits as normal.
+    bool Ask(string button, Action proceed)
+    {
+        if (_confirm is not { Valid: true }) BuildConfirm();
+        _proceed = proceed;
+        _confirm!.Open();
+        if (_confirm.Visible) return true;
+        _proceed = null;
+        return false;
+    }
+
+    void BuildConfirm()
+    {
+        IWin win = Ui.MakeWindow(Title, 340, () => _proceed = null);
+        win.SetIcon(_icon);
+        _confirm = win;
+        VBoxContainer body = win.Body;
+        body.AddThemeConstantOverride("separation", 12);
+        Label text = Ui.Dim("Nothing is running. Exit anyway?");
+        text.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        body.AddChild(text);
+        var buttons = new HBoxContainer();
+        buttons.AddThemeConstantOverride("separation", 8);
+        buttons.Alignment = BoxContainer.AlignmentMode.End;
+        body.AddChild(buttons);
+        buttons.AddChild(Ui.Btn("Cancel", () => win.Close()));
+        buttons.AddChild(Ui.Btn("Exit", () =>
+        {
+            Action? go = _proceed;
+            _proceed = null;
+            win.Close();
+            go?.Invoke();   // the game's own Main Menu / Quit to Desktop: it saves first
+        }, action: true));
+    }
+
+    // ================= the Meow Idle window =================
+    void ShowWindow()
+    {
+        if (_game == null) return;
+        if (_win is not { Valid: true }) BuildWindow();
+        _checks.Refresh();
+        FillSkills();
+        ShowList();
+        MeowcoreApi.CloseMenu();
+        _win!.Open();
+    }
+
+    // Closing: save, and start the activity now if nothing is running.
+    void OnWindowClosed()
+    {
+        SaveSettings();
+        _lastStart = 0;
+        TryTrain();
+    }
+
+    void BuildWindow()
+    {
+        IWin win = Ui.MakeWindow(Title, 0, OnWindowClosed);   // width follows the icons
+        win.SetIcon(_icon);
+        _win = win;
+        VBoxContainer body = win.Body;
+        body.AddThemeConstantOverride("separation", 10);
+
+        _checks.Clear();
+        body.AddChild(_checks.Add("Ask before exiting while idle", () => _settings.ConfirmExit, v => { _settings.ConfirmExit = v; SaveSettings(); }));
+        body.AddChild(_checks.Add("Train when idle", () => _settings.TrainWhenIdle, v => { _settings.TrainWhenIdle = v; SaveSettings(); }));
+
+        PanelContainer panel = Ui.CardPanel();
+        var box = new VBoxContainer();
+        box.AddThemeConstantOverride("separation", 8);
+        box.CustomMinimumSize = new Vector2(440, 0);
+        panel.AddChild(Ui.Indent(box, 8, 6, 8, 8));
+        body.AddChild(panel);
+        _skillBox = Dropdown();
+        _skillBox.ItemSelected += i => SkillPicked((int)i);
+        box.AddChild(_skillBox);
+        _list = new VBoxContainer();
+        _list.AddThemeConstantOverride("separation", 6);
+        box.AddChild(_list);
+        Label how = Ui.Dim(PriorityIcons.HowTo);
+        how.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        how.CustomMinimumSize = new Vector2(200, 0);
+        box.AddChild(how);
+
+        body.AddChild(_checks.Add("Notify when it starts training", () => _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); }));
+        Label note = Ui.Dim("Idle means no skill or combat running.");
+        note.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        note.CustomMinimumSize = new Vector2(200, 0);
+        body.AddChild(note);
+    }
+
+    static readonly Dictionary<string, string> SortHelp = new()
+    {
+        [PriorityCustom] = "Custom order: the first one you have unlocked.",
+        [PriorityXp] = "XP / hour: the most XP per hour, with your bonuses.",
+        [PriorityGp] = "GP / hour: the most gold per hour from selling what you get.",
+        [PriorityLowest] = "Fewest in bank: what you have the fewest of.",
+        [PriorityMastery] = "Mastery tasks: easiest unfinished Mastery Guild task first, then the one closest to done.",
+        [PriorityMajors] = "Least majors first, starting at highest XP / hour",
+    };
+
+    static OptionButton Dropdown()
+    {
+        var box = new OptionButton { SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin };
+        box.AddThemeConstantOverride("icon_max_width", 22);
+        box.GetPopup().AddThemeConstantOverride("icon_max_width", 22);
+        return box;
+    }
+
+    void FillSkills()
+    {
+        if (_skillBox == null) return;
+        _skillBox.Clear();
+        foreach (Skill s in _skills)
+        {
+            _skillBox.AddIconItem(s.Icon ?? new PlaceholderTexture2D(), s.Name);
+            if (IsComplete(s)) _skillBox.SetItemDisabled(_skillBox.ItemCount - 1, true);   // grayed out
+        }
+        if (ChosenSkill() is { } chosen) _skillBox.Select(_skills.IndexOf(chosen));
+    }
+
+    void SkillPicked(int index)
+    {
+        if (index < 0 || index >= _skills.Count) return;
+        _settings.Skill = _skills[index].Id;
+        SaveSettings();
+        ShowList();
+    }
+
+    // The chosen skill's priority row (how to sort, Reset) and its drag-to-order icons.
+    void ShowList()
+    {
+        if (_list == null || !GodotObject.IsInstanceValid(_list)) return;
+        foreach (Node old in _list.GetChildren()) { _list.RemoveChild(old); old.QueueFree(); }
+        if (ChosenSkill() is not { } skill) { _list.AddChild(Ui.Dim("No skills to train on this character.")); return; }
+        Prefs p = PrefsFor(skill);
+
+        // Astrology gets you no items: no GP / hour or fewest in bank. Mastery tasks only where a task names something.
+        bool items = skill.Activities.Any(a => a.Products.Count > 0), tasks = MasteryTasks(skill).Count > 0;
+        var sorts = Priorities.Where(x => (items || (x.id != PriorityGp && x.id != PriorityLowest))
+            && (x.id != PriorityMastery || tasks || p.Priority == PriorityMastery)
+            && (x.id != PriorityMajors || skill.Activities.Any(a => a.Majors != null))).ToList();
+
+        var row = new HBoxContainer();
+        row.AddThemeConstantOverride("separation", 8);
+        _list.AddChild(row);
+        var priority = new OptionButton { TooltipText = string.Join("\n", sorts.Select(x => SortHelp[x.id])) };
+        foreach (var (_, label) in sorts) priority.AddItem(label);
+        priority.Selected = Math.Max(0, sorts.FindIndex(x => x.id == p.Priority));
+        priority.ItemSelected += i => { p.Priority = sorts[(int)i].id; SaveSettings(); };
+        row.AddChild(priority);
+        row.AddChild(Ui.ResetBtn(() =>   // back to the starting order and sort, all on
+        {
+            p.Order = DefaultOrder(skill);
+            p.Priority = DefaultPriority(skill);
+            p.Disabled = DefaultOff(skill);
+            SaveSettings();
+            Callable.From(ShowList).CallDeferred();
+        }));
+
+        var byId = skill.Activities.ToDictionary(a => a.Id);
+        _list.AddChild(new PriorityIcons(p.Order, p.Disabled, id =>
+            byId.TryGetValue(id, out Activity? a) && SafeShown(a) ? new PriorityIcons.Entry(id, a.Icon, a.Name, Dim: !SafeUnlocked(a)) : null,
+            SaveSettings, columns: 10).Root);
+        if (Ids.Local(skill.Id) == "Hunting")
+            _list.AddChild(Ui.Check("Use bait", _settings.UseBait, v => { _settings.UseBait = v; SaveSettings(); }));
+        if (Ids.Local(skill.Id) == "Fishing")
+            _list.AddChild(Ui.Check("Use bait", _settings.FishingBait, v => { _settings.FishingBait = v; SaveSettings(); }));
+        _win?.Fit();
+    }
+
+    static bool SafeShown(Activity a)
+    {
+        try { return a.Shown(); } catch { return true; }
+    }
+
+    static bool SafeUnlocked(Activity a)
+    {
+        try { return a.Unlocked(); } catch { return false; }
+    }
+}

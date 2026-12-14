@@ -15,7 +15,7 @@ They only do what you could do by hand, through the game's own buttons and rules
 
 ### Meow Core
 
-`MeowCore/`: The shared base. Adds a Meow Core entry to the top bar and a menu listing the installed Meow Core mods (also opened with **F2**). Each mod's window has its own key too: **F3** Sell, **F4** Farm, **F5** Ranch, **F6** Runecraft, **F7** Open, **F8** Bury. All keys can be changed in the loader's F1 menu. Other mods build on it. Details: [MeowCore/README.md](https://github.com/toadmilk/MeowCore/blob/main/MeowCore/README.md).
+`MeowCore/`: The shared base. Adds a Meow Core entry to the top bar and a menu listing the installed Meow Core mods (also opened with **F2**). Each mod's window has its own key too: **F3** Sell, **F4** Farm, **F5** Ranch, **F6** Runecraft, **F7** Open, **F8** Bury, **F10** Idle. All keys can be changed in the loader's F1 menu. Other mods build on it. Details: [MeowCore/README.md](https://github.com/toadmilk/MeowCore/blob/main/MeowCore/README.md).
 
 <img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meowcore-menu.png" alt="Meow Core" width="600">
 
@@ -30,6 +30,12 @@ They only do what you could do by hand, through the game's own buttons and rules
 `MeowFarm/`: Picks seeds, compost and toolbelt items for you by priority. Its four buttons per plot type set the game's farming automations for every plot you haven't ignored, and override changes made on the farm page. Seeds are only picked for plots with Auto Plant on, and compost for plots with Auto Compost on. A plot Auto Plant left empty is planted for you while you have the Wine for it, and a plot you clear by hand is ignored. Also keeps Wine stocked, locks the items it uses and runs the Grain Mill. Keeps working during the game's offline catch-up (Work while offline).
 
 <img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meow-farm.png" alt="Meow Farm" width="900">
+
+### Meow Idle
+
+`MeowIdle/`: For when your character is doing nothing. Asks before Main Menu or Quit to Desktop while no skill or combat is running, and can train a skill whenever you go idle (Woodcutting, Mining, Fishing, trapless Hunting or Astrology), including before offline progress. It picks what to train by your custom order, XP / hour, GP / hour, fewest in bank, Mastery tasks or, for Astrology, least majors.
+
+<img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meow-idle.png" alt="Meow Idle" width="580">
 
 ### Meow Open
 

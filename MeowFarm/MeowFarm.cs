@@ -353,13 +353,13 @@ public partial class MeowFarm : IMod
 
     // ================= Wine for the game's automation =================
 
-    // How much Wine to keep: with Sync on, a day of the game's estimated use on every plot plus 25%, rounded up to 50.
+    // How much Wine to keep: with Sync on, a day of the game's estimated use on every plot plus 25%, rounded up to 100.
     int WineTarget() => _settings.SyncWine ? SyncedWineKeep() : _settings.WineKeep;
 
     int SyncedWineKeep()
     {
         double perDay = _categories.Sum(c => c.Plots.Sum(WinePerDay));
-        return (int)Math.Min(1_000_000, Math.Ceiling(perDay * 1.25 / 50) * 50);
+        return (int)Math.Min(1_000_000, Math.Ceiling(perDay * 1.25 / 100) * 100);
     }
 
     // The keep box shows the synced amount (and can't be typed in) while Sync is on.
@@ -661,7 +661,6 @@ public partial class MeowFarm : IMod
     // Farming's Mastery Guild tasks that name a seed: gain some of a crop (vegetables, herbs) or harvest a tree some
     // number of times. Each seed gets its easiest unfinished task (lowest tier), and how many harvests that task still
     // needs (a crop's by the seed's base yield per harvest). Level tasks name no seed and are left out.
-    static readonly string[] Tiers = { "Novice", "Easy", "Adept", "Intermediate", "Hard", "Expert" };
     Dictionary<FarmingRecipe, (int tier, double harvests)>? _mastery;
 
     Dictionary<FarmingRecipe, (int tier, double harvests)> MasteryTasks()
@@ -688,8 +687,7 @@ public partial class MeowFarm : IMod
             try
             {
                 if (t.IsComplete) continue;
-                int tier = Array.IndexOf(Tiers, t.Category != null ? Ids.Local(t.Category.Id) : "");
-                if (tier < 0) tier = Tiers.Length;
+                int tier = MasteryTiers.Of(t);
                 if (t.Task.Goal is HarvestRecipeGoal { Recipe: { } tree } && t.ActiveGoal is { } goal)
                     Offer(tree, tier, Math.Max(0, goal.MaxProgress - goal.CurrentProgress));
                 else if (t.Task.ConditionGoal is ItemStatisticCondition { Item: { } item, Statistic: { } stat } gain

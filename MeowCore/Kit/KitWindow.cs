@@ -36,16 +36,14 @@ sealed partial class KitWindow
     // Every mod's windows, bottom to top, so clicking one brings it above the others whichever mod made them.
     static List<CanvasLayer> Stack => Shared.Get("stack", () => new List<CanvasLayer>());
     static readonly System.Collections.Generic.List<KitWindow> s_all = new();
-    static bool s_guard, s_wasDown;
+    static bool s_guard;
 
     /// <summary>A click anywhere that is not the focused text or number box takes the focus off it (cards and labels
-    /// swallow clicks, so the window frame alone can't see them).</summary>
-    static void FocusGuard()
+    /// swallow clicks, so the window frame alone can't see them). Runs on the game window's own input event, which
+    /// sees every click before the controls do; nothing runs between clicks.</summary>
+    static void FocusGuard(InputEvent e)
     {
-        bool down = Input.IsMouseButtonPressed(MouseButton.Left) || Input.IsMouseButtonPressed(MouseButton.Right);
-        bool pressed = down && !s_wasDown;
-        s_wasDown = down;
-        if (!pressed) return;
+        if (e is not InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left or MouseButton.Right }) return;
         Viewport? vp = ((SceneTree)Engine.GetMainLoop()).Root;
         Control? f = vp?.GuiGetFocusOwner();
         if (f == null || f is not (LineEdit or TextEdit)) return;
@@ -195,7 +193,7 @@ sealed partial class KitWindow
         if (!s_guard)
         {
             s_guard = true;
-            ((SceneTree)Engine.GetMainLoop()).ProcessFrame += FocusGuard;
+            ((SceneTree)Engine.GetMainLoop()).Root.WindowInput += FocusGuard;
         }
         ((SceneTree)Engine.GetMainLoop()).Root.AddChild(_layer);
     }

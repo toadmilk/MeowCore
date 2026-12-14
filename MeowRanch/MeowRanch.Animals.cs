@@ -374,7 +374,6 @@ public partial class MeowRanch
 
     // Each animal's easiest unfinished Ranching Mastery task (one that names it: pet it, find its variant, a statistic of
     // it): its tier (Novice first, like Meow Farm's) and how much of it is left. Level tasks name no animal and are left out.
-    static readonly string[] Tiers = { "Novice", "Easy", "Adept", "Intermediate", "Hard", "Expert" };
 
     Dictionary<RanchingAnimal, (int tier, double left)> MasteryTasks(List<RanchingAnimal> animals)
     {
@@ -393,8 +392,7 @@ public partial class MeowRanch
                 _ => null,
             } ?? (t.Task.ConditionGoal as RanchingAnimalStatisticCondition)?.Animal;
             if (animal == null) continue;
-            int tier = Array.IndexOf(Tiers, t.Category != null ? Ids.Local(t.Category.Id) : "");
-            if (tier < 0) tier = Tiers.Length;
+            int tier = MasteryTiers.Of(t);
             double left = t.ActiveGoal is { } goal ? Math.Max(0, goal.MaxProgress - goal.CurrentProgress)
                 : t.Task.ConditionGoal is RanchingAnimalStatisticCondition c ? Math.Max(0, c.Value - c.Statistic.GetValue(animal)) : 0;
             if (!best.TryGetValue(animal, out var cur) || tier < cur.tier || (tier == cur.tier && left < cur.left))
