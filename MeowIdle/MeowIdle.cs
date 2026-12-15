@@ -4,16 +4,20 @@ using System.Linq;
 using System.Reflection;
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Components.Actions;          // ActiveActionManager, ActionStoppedEventArgs, GainItemGoal
-using GamesByMalcs.Melvor2.Components.MasteryGuild;     // MasteryGuildComponent, ActiveMasteryGuildTask
+using GamesByMalcs.Melvor2.Components.MasteryGuild;     // MasteryGuildComponent
 using GamesByMalcs.Melvor2.Components.Statistics;       // ItemStatisticCondition
 using GamesByMalcs.Melvor2.Core;                        // ValueChangedEventArgs
 using GamesByMalcs.Melvor2.Data.Items;                  // Item
 using GamesByMalcs.Melvor2.Stats.Nodes;                 // ValuesStatNode
 using GamesByMalcs.Melvor2.Conditions;                  // ConditionGroup
 using GamesByMalcs.Melvor2.Components.Experience;       // LevelCondition
+using GamesByMalcs.Melvor2.Components.Toolbelt;              // ToolbeltCapability
+using GamesByMalcs.Melvor2.Components.Toolbelt.Conditions;   // ToolbeltItemEquippedCondition (sightings logs)
+using GamesByMalcs.Melvor2.Entities;                    // GameEntity
 using GamesByMalcs.Melvor2.Entities.Astrology;          // AstrologyEntity, ActiveAstrologyConstellation
 using GamesByMalcs.Melvor2.Entities.Astrology.Conditions;   // ConstellationKnowledgeCondition
 using GamesByMalcs.Melvor2.Entities.Astrology.Goals;    // StudyConstellationGoal
+using GamesByMalcs.Melvor2.Entities.Astrology.Statistics;   // AstrologyEventStatisticCondition
 using GamesByMalcs.Melvor2.Entities.Fishing;            // FishingEntity, ActiveFishingRecipe, FishRecipeGoal
 using GamesByMalcs.Melvor2.Entities.Hunting;            // HuntingEntity, ActiveHuntingAnimal
 using GamesByMalcs.Melvor2.Entities.Mining;             // MiningEntity, MiningRock
@@ -53,6 +57,7 @@ public class MeowIdle : IMod
         public bool ShowNotifications { get; set; } = true;
         public bool UseBait { get; set; } = false;   // Hunting: the animal's Use bait checkbox, set this way at each start
         public bool FishingBait { get; set; } = false;   // Fishing: pick a bait at each start (off: no bait)
+        public bool UseAuroras { get; set; } = true;     // the chosen skill's Aurora on (or paused when off)
     }
 
     public sealed class Prefs
@@ -112,6 +117,8 @@ public class MeowIdle : IMod
     volatile bool _idleCheck;        // an action stopped: look on the next frame (or offline tick)
     volatile bool _idleSoon;         // ...and look again one frame later, so other mods (Meow Runecraft moving
                                      // on to its next rune or to mining) go first
+    volatile bool _checkAurora;      // an aurora turned up, training started, or a setting it follows changed
+    readonly Dictionary<string, object> _entities = new();   // skill id -> its game entity, for its aurora
     volatile bool _majorCheck;       // a constellation reached a major node: maybe study the next one
     Activity? _started;              // what we last started (switched only while it is still what's running)
     string? _notified;               // the last activity a notice named: the same one again is not posted
@@ -158,12 +165,21 @@ public class MeowIdle : IMod
         if (_idleSoon) { _idleSoon = false; TryTrain(); }
         if (_idleCheck) { _idleCheck = false; _idleSoon = Idle; }   // still nothing running: train next frame
         if (_majorCheck) { _majorCheck = false; NextMajor(); }
+        if (_checkAurora) { _checkAurora = false; FollowAurora(); }
+    }
+
+    // The chosen skill's Aurora follows "Use auroras" while Train when idle is on.
+    void FollowAurora()
+    {
+        if (!_settings.TrainWhenIdle || ChosenSkill() is not { } skill || !_entities.TryGetValue(skill.Id, out object? entity)) return;
+        Auroras.Follow(entity, _settings.UseAuroras, _ctx.Log);
     }
 
     // During the offline catch-up (game thread): if the action stopped, start the activity again, once.
     void OfflineTick(Game game)
     {
         if (_majorCheck) { _majorCheck = false; NextMajor(); }
+        if (_checkAurora) { _checkAurora = false; FollowAurora(); }
         if (_idleSoon && !_offlineRetried)
         {
             _idleSoon = false;
@@ -189,6 +205,7 @@ public class MeowIdle : IMod
         }
         catch (Exception ex) { _ctx.Log($"Could not watch your actions (game updated?): {ex.Message}"); _actions = null; }
         _skills = LoadSkills(game);
+        _checkAurora = true;
         _icon ??= Ui.LoadTexture("res://Assets/Items/SandsofTime.png");   // an hourglass
         HookPauseMenu();
         TryTrain();   // opened before offline progress: train through it
@@ -207,8 +224,9 @@ public class MeowIdle : IMod
         foreach (Action undo in _unhook) undo();
         _unhook.Clear();
         _started = null;
-        _majorCheck = false;
+        _majorCheck = _checkAurora = false;
         _skills = new();
+        _entities.Clear();
         _idleCheck = _idleSoon = false;
         _offlineRetried = false;
         _notified = null;
@@ -264,8 +282,8 @@ public class MeowIdle : IMod
                     return new Activity(r.Recipe.Id, r.Recipe.DisplayName.Text, r.Recipe.Icon, r.Recipe, Made(r.Recipe.Product?.Item),
                         () => r.Stats.Experience.XpToAdd.Value * Hits(),
                         () => r.Stats.ProductQuantity.Value * Price(r.Recipe.Product?.Item) * Hits(),
-                        () => r.Recipe.Requirements?.AreMet != false,
-                        () => mine.Action.SelectRock(r))     // the rock's button
+                        () => RockUnlocked(r),
+                        () => { EquipLogs(mine, r); mine.Action.SelectRock(r); })     // the log's equip button, then the rock's
                     {
                         Shown = () => Met(r.Recipe.DisplayRequirements),
                         PerHour = i => ReferenceEquals(i, r.Recipe.Product?.Item) ? r.Stats.ProductQuantity.Value * Hits() : 0,
@@ -352,11 +370,10 @@ public class MeowIdle : IMod
                 }).ToList()));
 
         Add("Astrology", () => entities.OfType<AstrologyEntity>().FirstOrDefault() is not { } astro ? null
-            : new Skill(astro.Id, astro.DisplayName.Text, Ui.LoadTexture(astro.IconPath), astro.MasteryGuild,
+            : WatchTasks(astro.MasteryGuild) ?? new Skill(astro.Id, astro.DisplayName.Text, Ui.LoadTexture(astro.IconPath), astro.MasteryGuild,
                 astro.Action.ActiveConstellations.Values.Reverse().Select(c =>
                 {
                     // reaching a major node: for "Least majors", maybe on to the next constellation
-                    // and the last node reached: Astrology complete, on to Mining
                     EventHandler<ValueChangedEventArgs<int>> major = (_, _) => _majorCheck = true;
                     c.AvailableMajorNodeCountChanged += major;
                     c.AvailableMinorNodeCountChanged += major;
@@ -378,6 +395,11 @@ public class MeowIdle : IMod
                     c.AvailableMajorNodeCount >= c.Constellation.MajorNodes.Count
                     && c.AvailableMinorNodeCount >= c.Constellation.MinorNodes.Count)));
 
+        foreach (GameEntity entity in entities.OfType<GameEntity>().Where(e => skills.Any(s => s.Id == e.Id)))
+        {
+            _entities[entity.Id] = entity;
+            _unhook.Add(Auroras.Watch(entity, () => _checkAurora = true));
+        }
         return skills;
     }
 
@@ -389,6 +411,29 @@ public class MeowIdle : IMod
         TCategory? main = list.Select(category).Where(c => c != null).GroupBy(c => c).OrderByDescending(g => g.Count())
             .FirstOrDefault()?.Key;
         return main == null ? list : list.Where(x => ReferenceEquals(category(x), main));
+    }
+
+    // A star or meteorite rock needs its Sightings Log equipped in Mining's toolbelt. A log in the bank counts too:
+    // it's equipped when the rock is started.
+    static bool RockUnlocked(MiningRock r) =>
+        r.Recipe.Requirements is not { } req || req.AreMet
+        || req.Conditions.All(c => c.IsMet || (c is ToolbeltItemEquippedCondition log && GameBank.Quantity(log.Item) > 0));
+
+    // The rock's Sightings Log, all of it from the bank, into its toolbelt slot (the same as the toolbelt's equip button).
+    static void EquipLogs(MiningEntity mine, MiningRock r)
+    {
+        if (r.Recipe.Requirements is not { } req) return;
+        foreach (ToolbeltItemEquippedCondition log in req.Conditions.OfType<ToolbeltItemEquippedCondition>())
+        {
+            if (log.IsMet || GameBank.Quantity(log.Item) <= 0) continue;
+            try
+            {
+                if (!log.Item.Capabilities.TryGet<ToolbeltCapability>(out ToolbeltCapability? cap) || cap == null) continue;
+                if (mine.Toolbelt?.Config.ToolbeltSlots.FirstOrDefault(sl => ReferenceEquals(sl.FitsType, cap.FitsInSlot)) is not { } slot) continue;
+                ToolbeltLists.EquipFirst(mine, Ids.Local(slot.Id), new[] { log.Item }, all: true);
+            }
+            catch { }
+        }
     }
 
     static bool Met(ConditionGroup? group)
@@ -502,15 +547,41 @@ public class MeowIdle : IMod
     static double Price(Item? item) => item?.SellsFor?.Quantity ?? 0;
 
     // ---------- the priority list ----------
-    // Your pick (Astrology to start with). A complete skill is skipped for Mining, then any other.
-    Skill? ChosenSkill()
+    // Your pick (Astrology to start with).
+    Skill? ChosenSkill() =>
+        _skills.FirstOrDefault(s => s.Id == _settings.Skill)
+        ?? _skills.FirstOrDefault(s => Ids.Local(s.Id) == "Astrology") ?? _skills.FirstOrDefault();
+
+    // Astrology's order moves on by itself, with a notice: all nodes reached, Least majors becomes Mastery tasks (some
+    // ask to observe one constellation's own events); none of those left, Custom order (highest level first).
+    bool NextOrder(Skill skill)
     {
-        Skill? Named(string local) => _skills.FirstOrDefault(s => Ids.Local(s.Id) == local);
-        Skill? chosen = _skills.FirstOrDefault(s => s.Id == _settings.Skill) ?? Named("Astrology");
-        if (chosen != null && !IsComplete(chosen)) return chosen;
-        return Named("Mining") is { } mining && !IsComplete(mining) ? mining
-            : _skills.FirstOrDefault(s => !IsComplete(s)) ?? chosen;
+        if (Ids.Local(skill.Id) != "Astrology" || !IsComplete(skill)) return false;
+        Prefs p = PrefsFor(skill);
+        string? to = null, why = null;
+        bool tasks = MasteryTasks(skill).Count > 0;
+        if (p.Priority == PriorityMajors) { to = tasks ? PriorityMastery : PriorityCustom; why = "All Astrology nodes are unlocked"; }
+        else if (p.Priority == PriorityMastery && !tasks) { to = PriorityCustom; why = "No Astrology Mastery tasks are left for a constellation"; }
+        if (to == null) return false;
+        p.Priority = to;
+        SaveSettings();
+        if (_game != null && _settings.ShowNotifications)
+            RecentEvents.Notice(_game, Title, $"{why}, so Meow Idle now studies by {SortName(to)}.", skill.Icon, _ctx.Log);
+        if (MainThread.IsCurrent) ShowList(); else MainThread.Post(ShowList);   // the open window's dropdown
+        return true;
     }
+
+    // A Mastery task done: under "Mastery tasks", maybe on to another constellation (or to Custom order). Returns null.
+    Skill? WatchTasks(MasteryGuildComponent? guild)
+    {
+        if (guild == null) return null;
+        EventHandler<MasteryGuildTaskEventArgs> done = (_, _) => _majorCheck = true;
+        guild.TaskCompleted += done;
+        _unhook.Add(() => guild.TaskCompleted -= done);
+        return null;
+    }
+
+    static string SortName(string id) => Priorities.FirstOrDefault(x => x.id == id).label ?? id;
 
     static bool IsComplete(Skill skill)
     {
@@ -605,10 +676,10 @@ public class MeowIdle : IMod
     void NextMajor()
     {
         if (_game == null || !_settings.TrainWhenIdle || _started?.Running is not { } running || ChosenSkill() is not { } skill) return;
-        // Astrology just completed while we were studying: on to the next skill
-        bool moveOn = !skill.Activities.Contains(_started)
-            && _skills.FirstOrDefault(x => x.Activities.Contains(_started)) is { } from && IsComplete(from);
-        if (!moveOn && (PrefsFor(skill).Priority != PriorityMajors || !skill.Activities.Contains(_started))) return;
+        if (!skill.Activities.Contains(_started)) return;
+        bool changed = NextOrder(skill);
+        string order = PrefsFor(skill).Priority;
+        if (!changed && order != PriorityMajors && order != PriorityMastery) return;
         try
         {
             if (!running()) { _started = null; return; }   // you picked something else since: leave it
@@ -617,9 +688,8 @@ public class MeowIdle : IMod
             next.Start();
             _started = next;
             if (Notify(next))
-                RecentEvents.Post(_game, Title, moveOn
-                    ? $"Astrology complete. Now training:\n{RecentEvents.Icon(next.Icon)}{RecentEvents.Escape(next.Name)}."
-                    : $"Now studying for its next major:\n{RecentEvents.Icon(next.Icon)}{RecentEvents.Escape(next.Name)}", next.Icon, log: _ctx.Log);
+                RecentEvents.Post(_game, Title, (order == PriorityMajors ? "Now studying for its next major:\n" : order == PriorityMastery ? "Now studying for a Mastery task:\n" : "Now studying:\n")
+                    + $"{RecentEvents.Icon(next.Icon)}{RecentEvents.Escape(next.Name)}", next.Icon, log: _ctx.Log);
         }
         catch (Exception ex) { _ctx.Log($"Could not move to the next constellation: {ex.Message}"); }
     }
@@ -634,14 +704,21 @@ public class MeowIdle : IMod
     // or an item it gets you), and how much that task still needs.
     // Item: the item the task wants (null when it names the activity itself), so that between activities giving the
     // same item (fishing spots that share a fish) the one getting the most of it an hour goes first.
+    // The event can be observed while studying this constellation: one of its events, or in one of its event tables
+    // (its Observation table holds its numbered observations).
+    static bool Observes(AstrologyConstellation c, AstrologyEvent e) =>
+        c.Events.Any(x => ReferenceEquals(x, e)
+            || (x is AstrologyTableEvent table && table.Events.Items.Any(w => ReferenceEquals(w.Event, e))));
+
     static Dictionary<string, (int tier, double left, Item? item)> MasteryTasks(Skill skill)
     {
         var best = new Dictionary<string, (int tier, double left, Item? item)>();
         foreach (var (named, tier, left) in Wants(skill.Guild))
             foreach (Activity a in skill.Activities)
             {
-                if (!ReferenceEquals(a.Source, named) && !(named is Item i && (a.Products.Contains(i) || a.Extra.Contains(i)))) continue;
-                if (!best.TryGetValue(a.Id, out var cur) || tier < cur.tier || (tier == cur.tier && left < cur.left))
+                if (!ReferenceEquals(a.Source, named) && !(named is Item i && (a.Products.Contains(i) || a.Extra.Contains(i)))
+                    && !(named is AstrologyEvent e && a.Source is AstrologyConstellation c && Observes(c, e))) continue;
+                if (!best.TryGetValue(a.Id, out var cur) || MasteryTiers.Easier(tier, left, cur.tier, cur.left))
                     best[a.Id] = (tier, left, named as Item);
             }
         return best;
@@ -651,41 +728,40 @@ public class MeowIdle : IMod
     static List<(object named, int tier, double left)> Wants(MasteryGuildComponent? guild)
     {
         var wants = new List<(object, int, double)>();
-        if (guild == null) return wants;
-        foreach (ActiveMasteryGuildTask t in guild.ActiveTasks.Values)
+        MasteryTiers.Each(guild, (t, tier) =>
         {
-            try
+            object? goal = t.Task.Goal, condition = t.Task.ConditionGoal;
+            object? named = goal switch
             {
-                if (t.IsComplete) continue;
-                object? goal = t.Task.Goal, condition = t.Task.ConditionGoal;
-                object? named = goal switch
-                {
-                    CutTreeGoal g => g.Recipe,
-                    DamageTreeGoal g => g.Recipe,
-                    DealDoubleDamageGoal g => g.Recipe,
-                    InstantCutGoal g => g.Recipe,
-                    MineRockGoal g => g.Recipe,
-                    EarlyBreakGoal g => g.Recipe,
-                    FishRecipeGoal g => g.Recipe,
-                    StudyConstellationGoal g => g.Constellation,
-                    GainItemGoal g => g.Item,
-                    _ => null,
-                };
-                double left = t.ActiveGoal is { } active ? Math.Max(0, active.MaxProgress - active.CurrentProgress) : 0;
-                if (named == null && condition is ItemStatisticCondition { Item: { } item, Statistic: { } stat } gain)
-                {
-                    named = item;
-                    left = Math.Max(0, gain.Value - stat.GetValue(item));
-                }
-                else if (named == null && condition is ConstellationKnowledgeCondition know)
-                {
-                    named = know.Constellation;
-                    left = know.Knowledge * (1 - Math.Clamp(know.ProgressPercent, 0, 1));
-                }
-                if (named != null) wants.Add((named, MasteryTiers.Of(t), left));   // a level task names nothing: left out
+                CutTreeGoal g => g.Recipe,
+                DamageTreeGoal g => g.Recipe,
+                DealDoubleDamageGoal g => g.Recipe,
+                InstantCutGoal g => g.Recipe,
+                MineRockGoal g => g.Recipe,
+                EarlyBreakGoal g => g.Recipe,
+                FishRecipeGoal g => g.Recipe,
+                StudyConstellationGoal g => g.Constellation,
+                GainItemGoal g => g.Item,
+                _ => null,
+            };
+            double left = MasteryTiers.Left(t);
+            if (named == null && condition is ItemStatisticCondition { Item: { } item, Statistic: { } stat } gain)
+            {
+                named = item;
+                left = Math.Max(0, gain.Value - stat.GetValue(item));
             }
-            catch { }   // a task of a kind not understood here: left out
-        }
+            else if (named == null && condition is ConstellationKnowledgeCondition know)
+            {
+                named = know.Constellation;
+                left = know.Knowledge * (1 - Math.Clamp(know.ProgressPercent, 0, 1));
+            }
+            else if (named == null && condition is AstrologyEventStatisticCondition seen && seen.Event is { } ev)
+            {
+                named = ev;   // observe an event: a constellation's own observation (see Observes); global ones match none
+                left = seen.Value * (1 - Math.Clamp(seen.ProgressPercent, 0, 1));
+            }
+            if (named != null) wants.Add((named, tier, left));   // a level task names nothing: left out
+        });
         return wants;
     }
 
@@ -694,6 +770,7 @@ public class MeowIdle : IMod
     void TryTrain(bool offline = false)
     {
         if (_game == null || !_settings.TrainWhenIdle || !Idle || ChosenSkill() is not { } skill) return;
+        NextOrder(skill);
         ulong now = Time.GetTicksMsec();
         // it stopped by itself right away: don't loop (offline, the once-only rule does that instead)
         if (!offline && _lastStart != 0 && now - _lastStart < RetryMs) return;
@@ -705,6 +782,7 @@ public class MeowIdle : IMod
             _lastStart = now;
             activity.Start();
             _started = activity;
+            _checkAurora = true;
         }
         catch (Exception ex) { _ctx.Log($"Could not start {activity?.Name ?? skill.Name}: {ex.Message}"); return; }
         if (Idle || !Notify(activity, offline)) return;
@@ -858,7 +936,9 @@ public class MeowIdle : IMod
         var top = new HBoxContainer();
         top.AddThemeConstantOverride("separation", 16);
         body.AddChild(Ui.Indent(top, 8));
-        top.AddChild(_checks.Add("Train when idle", () => _settings.TrainWhenIdle, v => { _settings.TrainWhenIdle = v; SaveSettings(); DimTraining(); }));
+        top.AddChild(_checks.Add("Train when idle", () => _settings.TrainWhenIdle, v => { _settings.TrainWhenIdle = v; _checkAurora = true; SaveSettings(); DimTraining(); }));
+        Control auroras = _checks.Add("Use auroras", () => _settings.UseAuroras, v => { _settings.UseAuroras = v; _checkAurora = true; SaveSettings(); });
+        top.AddChild(auroras);
         top.AddChild(_checks.Add("Show notifications", () => _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); }));
 
         PanelContainer panel = Ui.CardPanel();
@@ -869,6 +949,7 @@ public class MeowIdle : IMod
         body.AddChild(panel);
         _trainParts.Clear();
         _trainParts.Add(panel);
+        _trainParts.Add(auroras);
         _skillBox = Dropdown();
         _skillBox.ItemSelected += i => SkillPicked((int)i);
         box.AddChild(_skillBox);
@@ -921,7 +1002,6 @@ public class MeowIdle : IMod
         foreach (Skill s in _skills)
         {
             _skillBox.AddIconItem(s.Icon ?? new PlaceholderTexture2D(), s.Name);
-            if (IsComplete(s)) _skillBox.SetItemDisabled(_skillBox.ItemCount - 1, true);   // grayed out
         }
         if (ChosenSkill() is { } chosen) _skillBox.Select(_skills.IndexOf(chosen));
     }
@@ -930,6 +1010,7 @@ public class MeowIdle : IMod
     {
         if (index < 0 || index >= _skills.Count) return;
         _settings.Skill = _skills[index].Id;
+        _checkAurora = true;
         SaveSettings();
         ShowList();
     }
@@ -978,9 +1059,11 @@ public class MeowIdle : IMod
 
     static string Tooltip(Activity a)
     {
+        string text = a.Name;
+        try { text += $"\n{a.Xp():N0} XP / hour\n{a.Gp():N0} GP / hour"; } catch { }
         string? note = null;
         try { note = a.Note(); } catch { }
-        return note == null ? a.Name : a.Name + "\n" + note;
+        return note == null ? text : text + "\n" + note;
     }
 
     static bool SafeShown(Activity a)

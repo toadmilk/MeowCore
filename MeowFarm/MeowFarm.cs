@@ -4,7 +4,7 @@ using System.Linq;
 using System.Reflection;
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Core;                              // ValueChangedEventArgs
-using GamesByMalcs.Melvor2.Components.MasteryGuild;           // ActiveMasteryGuildTask
+using GamesByMalcs.Melvor2.Components.MasteryGuild;           // MasteryGuildTaskEventArgs
 using GamesByMalcs.Melvor2.Components.Statistics;             // ItemStatisticCondition
 using GamesByMalcs.Melvor2.Entities.Farming.Goals;            // HarvestRecipeGoal
 using GamesByMalcs.Melvor2.Core.CostTracking;                 // CostTracker
@@ -678,29 +678,17 @@ public partial class MeowFarm : IMod
                     list.Add(r);
                 }
 
-        void Offer(FarmingRecipe r, int tier, double harvests)
+        MasteryTiers.Each(guild, (t, tier) =>
         {
-            if (!best.TryGetValue(r, out var cur) || tier < cur.tier || (tier == cur.tier && harvests < cur.harvests))
-                best[r] = (tier, harvests);
-        }
-
-        foreach (ActiveMasteryGuildTask t in guild.ActiveTasks.Values)
-        {
-            try
+            if (t.Task.Goal is HarvestRecipeGoal { Recipe: { } tree } && t.ActiveGoal != null)
+                MasteryTiers.Keep(best, tree, tier, MasteryTiers.Left(t));
+            else if (t.Task.ConditionGoal is ItemStatisticCondition { Item: { } item, Statistic: { } stat } gain
+                     && byCrop.TryGetValue(item, out List<FarmingRecipe>? seeds))
             {
-                if (t.IsComplete) continue;
-                int tier = MasteryTiers.Of(t);
-                if (t.Task.Goal is HarvestRecipeGoal { Recipe: { } tree } && t.ActiveGoal is { } goal)
-                    Offer(tree, tier, Math.Max(0, goal.MaxProgress - goal.CurrentProgress));
-                else if (t.Task.ConditionGoal is ItemStatisticCondition { Item: { } item, Statistic: { } stat } gain
-                         && byCrop.TryGetValue(item, out List<FarmingRecipe>? seeds))
-                {
-                    double left = Math.Max(0, gain.Value - stat.GetValue(item));
-                    foreach (FarmingRecipe r in seeds) Offer(r, tier, Math.Ceiling(left / Math.Max(1, r.Product.Quantity)));
-                }
+                double left = Math.Max(0, gain.Value - stat.GetValue(item));
+                foreach (FarmingRecipe r in seeds) MasteryTiers.Keep(best, r, tier, Math.Ceiling(left / Math.Max(1, r.Product.Quantity)));
             }
-            catch { }   // a task of a kind not understood here: left out
-        }
+        });
         return best;
     }
 

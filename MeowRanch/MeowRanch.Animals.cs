@@ -6,7 +6,6 @@ using GamesByMalcs.Melvor2.Components.CurrencyWallets;   // CurrencyQuantityChan
 using GamesByMalcs.Melvor2.Core.CostTracking;        // CostTracker
 using GamesByMalcs.Melvor2.Data.Currencies;          // Currency
 using GamesByMalcs.Melvor2.Data.Items;               // Item
-using GamesByMalcs.Melvor2.Components.MasteryGuild;   // ActiveMasteryGuildTask
 using GamesByMalcs.Melvor2.Entities.Ranching;
 using GamesByMalcs.Melvor2.Entities.Ranching.Goals;        // PetAnimalGoal, FindAnimalVariantGoal
 using GamesByMalcs.Melvor2.Entities.Ranching.Statistics;   // RanchingAnimalStatisticCondition
@@ -44,7 +43,6 @@ public partial class MeowRanch
 
     const string SortsTooltip = "Custom order: the first animal you can buy, in the icons' order.\n"
         + "XP / hour: the most Ranching XP.\n"
-        + "GP / hour: the most gold from its products, after its food and price.\n"
         + "Fewest in bank: the animal whose products (not Fertiliser) you have the fewest of.\n"
         + "Fertiliser: the most Fertiliser.\n"
         + "Mastery tasks: easiest unfinished Mastery Guild task first, then the one closest to done.";
@@ -54,7 +52,6 @@ public partial class MeowRanch
     {
         (SortCustom, "Custom order"),
         ("xp", "XP / hour"),
-        ("gp", "GP / hour"),
         ("fewest", "Fewest in bank"),
         ("fertiliser", "Fertiliser"),
         ("mastery", "Mastery tasks"),
@@ -339,7 +336,6 @@ public partial class MeowRanch
         Func<RanchingAnimal, double>? score = s.Priority switch
         {
             "xp" => a => Rates(enclosure, a).xp,
-            "gp" => a => Rates(enclosure, a).gp,
             "fewest" => a => -Fewest(a),
             "fertiliser" => a => Rates(enclosure, a).fertiliser,
             _ => null,
@@ -350,55 +346,39 @@ public partial class MeowRanch
     }
 
     // Per hour for one animal in this enclosure, from the game's own stats for it (the Add animal preview's):
-    // XP, gold (products sold, less food at its sell price and the purchase spread over its life), Fertiliser.
-    (double xp, double gp, double fertiliser) Rates(ActiveRanchingEnclosure enclosure, RanchingAnimal animal)
+    // XP and Fertiliser. (No gold: products sell for so little that the price made every animal a loss.)
+    (double xp, double fertiliser) Rates(ActiveRanchingEnclosure enclosure, RanchingAnimal animal)
     {
-        if (!enclosure.DummyActiveAnimals.TryGetValue(animal, out ActiveRanchingAnimal? d) || d == null) return (0, 0, 0);
+        if (!enclosure.DummyActiveAnimals.TryGetValue(animal, out ActiveRanchingAnimal? d) || d == null) return (0, 0);
         RanchingActionStats st = d.Stats;
-        double Hours(double ms) => ms > 0 ? ms / 3_600_000.0 : double.PositiveInfinity;
-        double product = Hours(st.ProductInterval.Value), food = Hours(st.FoodConsumptionInterval.Value), life = Hours(st.Interval.Value);
+        double product = st.ProductInterval.Value > 0 ? st.ProductInterval.Value / 3_600_000.0 : double.PositiveInfinity;   // hours
         double xp = d.XpToAdd / product;
-        double gp = 0, fertiliser = 0;
+        double fertiliser = 0;
         foreach (var node in st.Products.Values)
-        {
-            ItemQuantityDouble p = node.Value;
-            gp += p.Quantity * (p.Item.SellsFor?.Quantity ?? 0) / product;
-            if (IsFertiliser(p.Item)) fertiliser += p.Quantity / product;
-        }
-        foreach (var node in st.Eats.Values)
-            gp -= node.Value.Quantity * (node.Value.Item.SellsFor?.Quantity ?? 0) / food;
-        foreach (var node in st.CurrencyCost.Values)
-            gp -= node.Value.Quantity / life;
-        return (xp, gp, fertiliser);
+            if (IsFertiliser(node.Value.Item)) fertiliser += node.Value.Quantity / product;
+        return (xp, fertiliser);
     }
 
     // Each animal's easiest unfinished Ranching Mastery task (one that names it: pet it, find its variant, a statistic of
     // it): its tier (Novice first, like Meow Farm's) and how much of it is left. Level tasks name no animal and are left out.
-
     Dictionary<RanchingAnimal, (int tier, double left)> MasteryTasks(List<RanchingAnimal> animals)
     {
         var best = new Dictionary<RanchingAnimal, (int tier, double left)>();
-        if (_ranching?.MasteryGuild?.ActiveTasks is not { } active) return best;
         RanchingAnimal? OfVariant(RanchingAnimalVariant? v) =>
             v == null ? null : animals.FirstOrDefault(a => a.BaseVariant == v || a.Variants.Any(w => w.Variant == v));
-        foreach (ActiveMasteryGuildTask t in active.Values)
-        try
+        MasteryTiers.Each(_ranching?.MasteryGuild, (t, tier) =>
         {
-            if (t.IsComplete) continue;
             RanchingAnimal? animal = t.Task.Goal switch
             {
                 PetAnimalGoal g => g.Animal ?? OfVariant(g.Variant),
                 FindAnimalVariantGoal g => OfVariant(g.Variant),
                 _ => null,
             } ?? (t.Task.ConditionGoal as RanchingAnimalStatisticCondition)?.Animal;
-            if (animal == null) continue;
-            int tier = MasteryTiers.Of(t);
-            double left = t.ActiveGoal is { } goal ? Math.Max(0, goal.MaxProgress - goal.CurrentProgress)
-                : t.Task.ConditionGoal is RanchingAnimalStatisticCondition c ? Math.Max(0, c.Value - c.Statistic.GetValue(animal)) : 0;
-            if (!best.TryGetValue(animal, out var cur) || tier < cur.tier || (tier == cur.tier && left < cur.left))
-                best[animal] = (tier, left);
-        }
-        catch { }   // a task of a kind not understood here: left out
+            if (animal == null) return;
+            double left = t.ActiveGoal == null && t.Task.ConditionGoal is RanchingAnimalStatisticCondition c
+                ? Math.Max(0, c.Value - c.Statistic.GetValue(animal)) : MasteryTiers.Left(t);
+            MasteryTiers.Keep(best, animal, tier, left);
+        });
         return best;
     }
 
@@ -412,8 +392,8 @@ public partial class MeowRanch
     // An animal tile's tooltip: what it's worth per hour in this enclosure, and what it costs.
     string AnimalTooltip(ActiveRanchingEnclosure enclosure, RanchingAnimal animal)
     {
-        var (xp, gp, fertiliser) = Rates(enclosure, animal);
-        string text = $"{animal.DisplayName.Singular}\n{xp:N1} XP / hour\n{gp:N0} GP / hour";
+        var (xp, fertiliser) = Rates(enclosure, animal);
+        string text = $"{animal.DisplayName.Singular}\n{xp:N1} XP / hour";
         if (fertiliser > 0) text += $"\n{fertiliser:0.#} Fertiliser / hour";
         long cost = animal.PurchaseCosts.Currencies.Sum(c => c.Quantity);
         if (cost > 0) text += $"\nCosts {cost:N0} GP";

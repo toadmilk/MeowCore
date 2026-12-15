@@ -17,132 +17,52 @@ namespace MeowSell;
 
 /// <summary>
 /// Meow Sell: selected items are sold automatically as they reach the bank, keeping a set number of each.
-/// Lives in the MeowCore menu (needs mods\MeowCore).
+/// Lives in the MeowCore menu (needs mods\MeowCore), which also has the queue, settings and window (AutoItems).
+/// Settings per character: mods\MeowSell\settings.json.
 ///
 /// Selling goes through the bank's own ItemSaleComponent.SellItem with the stats from GetItemStats, exactly what
 /// the game's Sell button calls (SellItemOptions.SellButtonFireActionHandler), so prices, modifiers, statistics
 /// and events are the game's own. Like that button, nothing is sold from a locked stack, and never more than the
 /// bank holds. Selling waits while the Meow Sell window is open.
 /// </summary>
-public class MeowSell : IMod
+public class MeowSell : AutoItems<AutoItemsSettings>, IMod
 {
-    // ---------- settings (per character: mods\MeowSell\settings.json) ----------
-    public sealed class Settings
-    {
-        public bool Enabled { get; set; } = false;         // selling can't be undone: off until the player turns it on
-        public bool ShowNotifications { get; set; } = true;
-        public int KeepAtLeast { get; set; } = 1;          // never sell the last N of an item
-        public List<string> Items { get; set; } = new();  // item ids selected for auto sell
-    }
+    protected override string Id => "meowsell";
+    protected override string Title => "Meow Sell";
+    protected override string Hint => "Sells chosen items as they reach the bank.";
+    protected override string SwitchLabel => "Auto sell";
+    protected override Key WindowKey => Key.F3;
+    protected override int Columns => 10;
+    protected override Texture2D? Icon => _coinIcon;
 
-    const string Title = "Meow Sell";
-    const int GridColumns = 10, GridRows = 6;
+    const int GridRows = 6;
     const int MaxShown = 5;   // items listed in one notification
 
-    ModContext _ctx = null!;
-    CharacterSettings<Settings> _store = null!;
-    Settings _settings = new();
-    Game? _game;
-
-    readonly HashSet<Item> _pending = new(ReferenceEqualityComparer.Instance);
-    HashSet<string> _selected = new();
-    bool _offline;   // selling during the offline catch-up: one notice for all of it, when it ends
+    // sold during the offline catch-up: one notice for all of it, when it ends
     readonly List<(Item item, long qty, Currency? currency, long amount)> _offlineSold = new();
-    bool _gridDirty;
 
-    // every item a player could sell from the bank, in the bank's default order, and what the filters read
-    List<Item> _items = new();
+    // what the search and filters read
     readonly Dictionary<Item, ItemInfo> _info = new(ReferenceEqualityComparer.Instance);
     Texture2D? _coinIcon;
 
     sealed record ItemInfo(string SearchText, string[] Types, string[] Categories);
 
     // ui
-    IWin? _win;
-    ItemGrid? _grid;
-    Game? _gridGame;
     LineEdit? _search;
     Label? _shown;
-    SpinBox? _keep;
-    readonly CheckBoxes _checks = new();
     readonly List<(OptionButton button, FilterDef def)> _filters = new();
 
-
-    public void OnLoad(ModContext ctx)
-    {
-        _ctx = ctx;
-        _store = new CharacterSettings<Settings>(ctx.Directory);
-        ctx.Frame += OnFrame;
-
-        GameSession.Opened += OnCharacterOpened;
-        GameSession.Closed += OnCharacterClosed;
-        GameBank.ItemGained += item => { if (IsSelected(item)) _pending.Add(item); };
-        GameBank.LockChanged += stack =>
-        {
-            _gridDirty = true;
-            if (!stack.IsLocked && !stack.IsPlaceholder && IsSelected(stack.Item)) _pending.Add(stack.Item);
-        };
-        GameBank.StacksChanged += () => _gridDirty = true;
-        GameBank.OfflineGained += OfflineGained;
-        GameSession.OfflineEnded += _ => OfflineEnded();
-
-        MeowcoreApi.RegisterFeature("meowsell", Title, "Sells chosen items as they reach the bank.",
-            icon: () => _coinIcon,
-            open: ShowWindow,
-            enabled: () => _settings.Enabled);   // the menu entry is green while auto sell is on, grey while off
-        MeowcoreApi.AddKey(ctx, Title, ShowWindow, Key.F3);   // F3 opens and closes the window (changeable in F1)
-    }
-
-    // ================= frame loop =================
-    // Runs every frame, but only acts on flags the game's events set; otherwise it returns straight away.
-    void OnFrame()
-    {
-        if (_game == null || GameAccess.IsComputingOffline) return;   // only acts on what the bank's events flagged
-        if (_pending.Count > 0 && !Paused) DrainPending();
-        if (_gridDirty && _win is { Valid: true, Visible: true }) RefreshGrid();
-    }
-
     // Selling waits while the window is open (the player is still choosing).
-    bool Paused => _win is { Valid: true, Visible: true };
+    protected override bool Paused => WindowOpen;
 
-    void OnCharacterOpened(Game game)
+    protected override void OnClosed()
     {
-        _game = game;
-        _pending.Clear();
-        _settings = _store.Load(game);
-        if (_settings.KeepAtLeast < 0) _settings.KeepAtLeast = 0;
-        SelectionChanged();
-        LoadItems(game);
-        QueueSelected();   // sell what is already waiting in the bank
-    }
-
-    void OnCharacterClosed(Game game)
-    {
-        if (_win is { Valid: true, Visible: true }) _win.Close();
-        _game = null;
-        _items = new();
         _info.Clear();
-        _pending.Clear();
-        _offline = false;
         _offlineSold.Clear();
-        _gridDirty = false;
-        _gridGame = null;
     }
 
-    // During the offline catch-up, a few times (MeowCore's chunks): sell what came in since the last time.
-    void OfflineGained(IReadOnlyCollection<Item> items)
+    protected override void ReportOffline()
     {
-        if (_game == null) return;
-        _offline = true;
-        foreach (Item item in items) if (IsSelected(item)) _pending.Add(item);
-        DrainPending();
-    }
-
-    // The catch-up ended: one notice for everything sold during it.
-    void OfflineEnded()
-    {
-        if (!_offline) return;
-        _offline = false;
         var sold = _offlineSold.GroupBy(s => s.item)
             .Select(g => (g.Key, g.Sum(s => s.qty), g.Select(s => s.currency).FirstOrDefault(c => c != null), g.Sum(s => s.amount)))
             .ToList();
@@ -152,17 +72,17 @@ public class MeowSell : IMod
 
     // Every item the bank's Sell panel would offer: all real items (placeholders left out), in the bank's
     // default sort order.
-    void LoadItems(Game game)
+    protected override List<Item> LoadItems(Game game)
     {
         IReadOnlyDictionary<Item, int>? order = GameBank.Entity?.Inventory.DefaultSortOrder;
-        _items = game.Data.GetDataRegistryOutput<Item>().GetAllObjects()
+        List<Item> items = game.Data.GetDataRegistryOutput<Item>().GetAllObjects()
             .Where(i => !ReferenceEquals(i, Item.Placeholder) && !i.Capabilities.TryGet<PlaceholderItemCapability>(out _))
             .OrderBy(i => order != null && order.TryGetValue(i, out int n) ? n : int.MaxValue)
             .ThenBy(i => i.Id)
             .ToList();
 
         _info.Clear();
-        foreach (Item item in _items)
+        foreach (Item item in items)
         {
             string[] types = TypesOf(item);
             string[] cats = item.BankTags.Select(t => t.BankTag?.DisplayName?.Text ?? "").Where(t => t.Length > 0).Distinct().ToArray();
@@ -172,8 +92,9 @@ public class MeowSell : IMod
         }
 
         // the menu card's icon: the coin most items sell for
-        _coinIcon = _items.Select(i => i.SellsFor?.Currency).Where(c => c?.Icon != null)
+        _coinIcon = items.Select(i => i.SellsFor?.Currency).Where(c => c?.Icon != null)
             .GroupBy(c => c!).OrderByDescending(g => g.Count()).Select(g => g.Key.Icon).FirstOrDefault();
+        return items;
     }
 
     static string[] TypesOf(Item item)
@@ -194,24 +115,20 @@ public class MeowSell : IMod
     }
 
     // ================= core: sell items =================
-    void DrainPending()
+    protected override void Process(List<Item> items)
     {
-        var items = _pending.ToList();
-        _pending.Clear();
         var sold = new List<(Item item, long qty, Currency? currency, long amount)>();
         foreach (Item item in items)
             if (SellItem(item) is { } s) sold.Add(s);
         if (sold.Count == 0) return;
-        if (_offline) _offlineSold.AddRange(sold);
+        if (Offline) _offlineSold.AddRange(sold);
         else Notify(sold);
     }
 
     (Item item, long qty, Currency? currency, long amount)? SellItem(Item item)
     {
-        if (GameBank.Entity is not { } bank || !_settings.Enabled || !IsSelected(item)) return null;
-        if (GameBank.IsLocked(item)) return null;   // the game's Sell button is disabled for locked stacks too
-
-        int qty = GameBank.Quantity(item) - _settings.KeepAtLeast;
+        if (GameBank.Entity is not { } bank || !Allowed(item)) return null;
+        int qty = Spare(item);
         if (qty <= 0) return null;
 
         ItemSaleComponent sales = bank.ItemSales;
@@ -236,7 +153,7 @@ public class MeowSell : IMod
         }
         catch (Exception ex)
         {
-            _ctx.Log($"Could not sell {item.Id}: {ex.Message}");
+            Ctx.Log($"Could not sell {item.Id}: {ex.Message}");
             return null;
         }
         finally
@@ -246,47 +163,10 @@ public class MeowSell : IMod
         }
     }
 
-    bool IsSelected(Item item) => _selected.Contains(item.Id);
-
-    void SelectionChanged() => _selected = new HashSet<string>(_settings.Items);
-
-    void QueueSelected()
-    {
-        foreach (Item item in _items) if (IsSelected(item)) _pending.Add(item);
-    }
-
-    void SaveSettings()
-    {
-        if (_game != null) _store.Save(_game, _settings);
-    }
-
-    // Switch one item on or off (a tile, or the bank panel's button). A locked item can't be added, as the game
-    // won't sell it either; one already on the list can still be taken off.
-    void SetSelected(Item item, bool on)
-    {
-        if (on && GameBank.IsLocked(item))
-        {
-            _grid?.Refresh();   // put the tile back to off
-            return;
-        }
-        if (on)
-        {
-            if (!_settings.Items.Contains(item.Id)) _settings.Items.Add(item.Id);
-            SelectionChanged();
-            _pending.Add(item);   // sold once the window is closed (right away from the bank panel)
-        }
-        else
-        {
-            _settings.Items.Remove(item.Id);
-            SelectionChanged();
-        }
-        _gridDirty = true;
-    }
-
     // ================= notifications =================
     void Notify(List<(Item item, long qty, Currency? currency, long amount)> sold)
     {
-        if (!_settings.ShowNotifications || _game == null) return;
+        if (!Options.ShowNotifications || Game == null) return;
 
         // what was earned, per currency: "[coin] 1,234 GP, [icon] 5 SC"
         var earned = sold.Where(s => s.currency != null)
@@ -319,47 +199,15 @@ public class MeowSell : IMod
             more = ordered.Count - list.Count;
         }
 
-        if (RecentEvents.Post(_game, Title, head, icon, list, more, _ctx.Log)) return;
+        if (RecentEvents.Post(Game, Title, head, icon, list, more, Ctx.Log)) return;
         Ui.Toast(plain, icon, list, more);   // fallback
     }
 
     // ================= the Meow Sell window =================
-    void ShowWindow()
+    protected override void BuildBody(VBoxContainer body, Control top, ItemGrid grid)
     {
-        if (_game == null) return;
-        if (_win is not { Valid: true }) BuildWindow();
-        _checks.Refresh();
-        if (_keep != null && GodotObject.IsInstanceValid(_keep)) _keep.SetValueNoSignal(_settings.KeepAtLeast);
-        RefreshGrid();
-        MeowcoreApi.CloseMenu();
-        _win!.Open();
-    }
-
-    // Closing: save, then sell whatever is selected (selling waited while the window was open).
-    void OnWindowClosed()
-    {
-        SaveSettings();
-        QueueSelected();
-    }
-
-    void BuildWindow()
-    {
-        IWin win = Ui.MakeWindow(Title, 0, OnWindowClosed);
-        win.SetIcon(_coinIcon);
-        _win = win;
-        VBoxContainer body = win.Body;
-        body.AddThemeConstantOverride("separation", 10);
-
         // 1) settings: the two switches on the left, how many of each item to keep on the right
-        _checks.Clear();
-        var top = new HBoxContainer();
-        top.AddThemeConstantOverride("separation", 16);
         body.AddChild(top);
-        top.AddChild(_checks.Add("Auto sell", () => _settings.Enabled, SetEnabled));
-        top.AddChild(_checks.Add("Show notifications", () => _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); }));
-        top.AddChild(Ui.Spacer());
-        (Control keepRow, _keep) = Ui.KeepAtLeast(_settings.KeepAtLeast, v => { _settings.KeepAtLeast = v; SaveSettings(); });
-        top.AddChild(keepRow);
 
         // 2) search across the full width, with clear and reset-everything on the right
         var searchRow = new HBoxContainer();
@@ -388,9 +236,7 @@ public class MeowSell : IMod
         }
 
         // 4) the tiles, in a scroll area (there are many items)
-        _grid = new ItemGrid(GridColumns, IsSelected, SetSelected, tooltip: TileTooltip);
-        _gridGame = null;
-        body.AddChild(_grid.Scrolled(GridRows));
+        body.AddChild(grid.Scrolled(GridRows));
 
         // 5) footer: how many items show on the left, the rules on the right
         var footer = new HBoxContainer();
@@ -402,7 +248,7 @@ public class MeowSell : IMod
     }
 
     // A tile's tooltip: the item, how many are in the bank, and what they sell for.
-    static string TileTooltip(Item item)
+    protected override string TileTooltip(Item item)
     {
         int qty = GameBank.Quantity(item);
         string text = ItemText.Tooltip(item);
@@ -416,27 +262,7 @@ public class MeowSell : IMod
         return text;
     }
 
-    void SetEnabled(bool on)
-    {
-        _settings.Enabled = on;
-        SaveSettings();
-        if (_grid != null) _grid.Dimmed = !on;
-        if (on) QueueSelected();
-    }
-
-    void RefreshGrid()
-    {
-        _gridDirty = false;
-        if (_grid == null || _game == null) return;
-        if (!ReferenceEquals(_gridGame, _game))
-        {
-            _gridGame = _game;
-            _grid.SetItems(_items);
-            ApplyFilters();
-        }
-        else ApplyFilters();
-        _grid.Dimmed = !_settings.Enabled;
-    }
+    protected override void RefreshTiles() => ApplyFilters();
 
     // ================= search and filters =================
     const string All = "\u0001all";
@@ -493,10 +319,10 @@ public class MeowSell : IMod
 
     void ApplyFilters()
     {
-        if (_grid == null) return;
-        _grid.Filter(CurrentFilter());
+        if (Grid == null) return;
+        Grid.Filter(CurrentFilter());
         if (_shown != null && GodotObject.IsInstanceValid(_shown))
-            _shown.Text = _grid.ShownCount == _items.Count ? $"{_items.Count:N0} items" : $"Showing {_grid.ShownCount:N0} of {_items.Count:N0}";
+            _shown.Text = Grid.ShownCount == Items.Count ? $"{Items.Count:N0} items" : $"Showing {Grid.ShownCount:N0} of {Items.Count:N0}";
     }
 
     void ResetFilters()

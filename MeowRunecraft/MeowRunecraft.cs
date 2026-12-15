@@ -5,7 +5,6 @@ using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Components.Actions;          // ActionEventArgs
 using GamesByMalcs.Melvor2.Components.ArtisanAction;    // ArtisanRecipe, ActiveArtisanRecipe
 using GamesByMalcs.Melvor2.Components.CraftingAction;   // CraftingRecipeCreatedEventArgs, CraftingRecipeSelect
-using GamesByMalcs.Melvor2.Components.RareEvents;       // IRareEventsEntity, ActiveRareBonusesEvent
 using GamesByMalcs.Melvor2.Core;                        // ValueChangedEventArgs
 using GamesByMalcs.Melvor2.Data.Items;                  // Item
 using GamesByMalcs.Melvor2.Entities.Combat;             // CombatEntity
@@ -212,12 +211,7 @@ public partial class MeowRunecraft : IMod
             _unhook.Add(() => mine.Stopped -= mineStopped);
         }
         _unhook.Add(Toolbelt.Watch(() => _checkTools = true));   // a toolbelt slot emptied, or a list's item arrived
-        if ((_rc as IRareEventsEntity)?.RareEvents is { } rare)
-        {
-            EventHandler<ValueChangedEventArgs<ActiveRareBonusesEvent>> aurora = (_, _) => _checkAurora = true;
-            rare.ActiveBonusesChanged += aurora;
-            _unhook.Add(() => rare.ActiveBonusesChanged -= aurora);
-        }
+        _unhook.Add(Auroras.Watch(_rc, () => _checkAurora = true));
         _checkTools = true;
         HookSync();
     }
@@ -317,13 +311,7 @@ public partial class MeowRunecraft : IMod
     // (its Activate button; it is only used up while runecrafting); off, it is paused (its Pause Event button).
     void FollowAurora()
     {
-        if (!_settings.Enabled || (_rc as IRareEventsEntity)?.RareEvents?.ActiveBonuses is not { } aurora) return;
-        try
-        {
-            if (_settings.UseAuroras && !aurora.IsActivated && aurora.ChargesLeft > 0) aurora.Activate();
-            else if (!_settings.UseAuroras && aurora.IsActivated) aurora.Pause();
-        }
-        catch (Exception ex) { _ctx.Log($"Could not activate or pause the aurora: {ex.Message}"); }
+        if (_settings.Enabled) Auroras.Follow(_rc, _settings.UseAuroras, _ctx.Log);
     }
 
     // ================= what to do next =================

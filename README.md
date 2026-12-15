@@ -37,7 +37,7 @@ They're designed to improve the vanilla Melvor Idle 2 experience, not take away 
 
 ### Meow Idle
 
-`MeowIdle/`: For when your character is doing nothing. Asks before Main Menu or Quit to Desktop while no skill or combat is running, and can train a skill whenever you go idle (Woodcutting, Mining, Fishing, trapless Hunting or Astrology), including before offline progress. It picks what to train by your custom order, XP / hour, GP / hour, fewest in bank, Mastery tasks or, for Astrology, least majors.
+`MeowIdle/`: For when your character is doing nothing. Asks before Main Menu or Quit to Desktop while no skill or combat is running, and can train a skill whenever you go idle (Woodcutting, Mining, Fishing, trapless Hunting or Astrology), including before offline progress. It picks what to train by your custom order, XP / hour, GP / hour, fewest in bank, Mastery tasks or, for Astrology, least majors, and can use that skill's auroras.
 
 <img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meow-idle.png" alt="Meow Idle" width="580">
 
