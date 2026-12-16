@@ -97,7 +97,7 @@ public sealed class ItemGrid
             tile.AddThemeConstantOverride("icon_max_width", _tile * 44 / 64);
             Ui.StyleToggle(tile);
             tile.Toggled += on => _onToggle(captured, on);
-            if (_tooltip != null) tile.MouseEntered += () => tile.TooltipText = _tooltip(captured);   // fresh bank counts
+            if (_tooltip != null) tile.Tip(() => _tooltip(captured));   // fresh bank counts
             _grid.AddChild(tile);
             _tiles.Add((item, tile));
         }

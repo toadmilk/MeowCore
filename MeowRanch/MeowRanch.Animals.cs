@@ -462,7 +462,7 @@ public partial class MeowRanch
         floor.AddThemeConstantOverride("separation", Ui.IconGap);
         floor.AddChild(new Label { Text = "don't go below", VerticalAlignment = VerticalAlignment.Center });
         _minGold = Ui.Number(0, 1_000_000_000_000, _settings.MinGold);
-        _minGold.Suffix = "GP";
+        _minGold.Format = "%d GP";
         _minGold.CustomMinimumSize = new Vector2(130, 0);
         _minGold.ValueChanged += v => { _settings.MinGold = Math.Max(0, (long)v); SaveSettings(); };
         floor.AddChild(_minGold);
@@ -611,7 +611,7 @@ public partial class MeowRanch
             }, 6, 38).Root);
         if (enclosure.Animals.Count > 1)   // only with more than one kind of animal: otherwise nothing to sort
         {
-            var priority = new OptionButton { TooltipText = SortsTooltip, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter };
+            var priority = new OptionButton { SizeFlagsVertical = Control.SizeFlags.ShrinkCenter }.Tip(SortsTooltip);
             // "Mastery tasks" only while a task names one of this land's animals (or it is already chosen)
             var tasks = MasteryTasks(land.ActiveEnclosure!.CurrentEnclosure.Animals.ToList());
             var sorts = Sorts.Where(x => x.id != "mastery" || s.Priority == "mastery" || land.ActiveEnclosure.CurrentEnclosure.Animals.Any(tasks.ContainsKey)).ToArray();

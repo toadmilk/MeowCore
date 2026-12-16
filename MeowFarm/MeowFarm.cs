@@ -501,11 +501,10 @@ public partial class MeowFarm : IMod
         s.Order.RemoveAll(r => !all.Contains(r));   // seeds the game no longer has
         foreach (FarmingRecipe r in DefaultOrder(cat)) if (!known.Contains(r.Id)) s.Order.Add(r.Id);
 
-        if (s.SeedDefaults < 1)   // seeds on to start with (not flowers): Trees by Mastery tasks, the rest fewest crops first
+        if (s.SeedDefaults < 1)   // seeds on to start with, fewest crops first (not flowers)
         {
             s.Enabled = !IsFlowers(cat);
-            if (Ids.Local(cat.Data.Id) == "Trees") s.Priority = PriorityMastery;   // no task wanting a tree: custom order
-            else if (!IsFlowers(cat)) s.Priority = PriorityLowest;
+            if (!IsFlowers(cat)) s.Priority = PriorityLowest;
         }
         s.SeedDefaults = 1;
 
@@ -800,14 +799,14 @@ public partial class MeowFarm : IMod
         top.AddChild(_notifyCheck);
         _offlineCheck = Ui.Check("Work while offline", _settings.WorkOffline, v => { _settings.WorkOffline = v; SaveSettings(); });
         _offlineCheck.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
-        _offlineCheck.TooltipText = "Keeps working while the game catches up on time you were away. Off: waits until it's done.";
+        _offlineCheck.Tip("Keeps working while the game catches up on time you were away. Off: waits until it's done.");
         top.AddChild(_offlineCheck);
 
         // Wine pays for the game's automation: keep some in the bank, bought from the shop
         _wineCheck = Ui.Check("Auto buy Wine", _settings.AutoBuyWine, v => { _settings.AutoBuyWine = v; SaveSettings(); });
         _wineCheck.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
-        _wineCheck.TooltipText = "The game's farm automation is paid in Wine. Buys Wine from the shop (at the shop's price) "
-            + "whenever the bank has less than this, as far as your gold allows.";
+        _wineCheck.Tip("The game's farm automation is paid in Wine. Buys Wine from the shop (at the shop's price) "
+            + "whenever the bank has less than this, as far as your gold allows.");
         top.AddChild(_wineCheck);
         var keepRow = new HBoxContainer { SizeFlagsVertical = Control.SizeFlags.ShrinkCenter };
         keepRow.AddThemeConstantOverride("separation", Ui.IconGap);
@@ -818,13 +817,13 @@ public partial class MeowFarm : IMod
         keepRow.AddChild(_wineKeep);
         _wineSync = Ui.Check("Sync", _settings.SyncWine, v => { _settings.SyncWine = v; SaveSettings(); ShowWineKeep(); });
         _wineSync.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
-        _wineSync.TooltipText = "Keep a day's estimated Wine use for all plots, plus a quarter.";
+        _wineSync.Tip("Keep a day's estimated Wine use for all plots, plus a quarter.");
         keepRow.AddChild(_wineSync);
         keepRow.AddChild(new Label { Text = "don't go below", VerticalAlignment = VerticalAlignment.Center });
         _wineFloor = Ui.Number(0, 1_000_000_000_000, _settings.WineMinGold);
-        _wineFloor.Suffix = "GP";
+        _wineFloor.Format = "%d GP";
         _wineFloor.CustomMinimumSize = new Vector2(140, 0);
-        _wineFloor.TooltipText = "Buying Wine never takes your gold below this amount.";
+        _wineFloor.Tip("Buying Wine never takes your gold below this amount.");
         _wineFloor.ValueChanged += v => { _settings.WineMinGold = Math.Max(0, (long)v); SaveSettings(); };
         keepRow.AddChild(_wineFloor);
         top.AddChild(keepRow);
@@ -901,8 +900,8 @@ public partial class MeowFarm : IMod
         if (_wineIcon != null) wineRow.AddChild(Ui.Icon(_wineIcon, 14));
         Label wineText = Ui.Dim($"~{FormatWine(wine)} Wine / day");
         wineText.AddThemeFontSizeOverride("font_size", 12);
-        wineText.TooltipText = "Worked out the way the game works out its \"Wine consumed per day\", for this plot type's plots only. "
-            + "Hover a plot number below for one plot.";
+        wineText.Tip("Worked out the way the game works out its \"Wine consumed per day\", for this plot type's plots only. "
+            + "Hover a plot number below for one plot.");
         wineText.MouseFilter = Control.MouseFilterEnum.Pass;
         wineRow.AddChild(wineText);
         names.AddChild(wineRow);
@@ -919,7 +918,7 @@ public partial class MeowFarm : IMod
         BaseButton seeds = Ui.Check("Seeds", s.Enabled, v => { s.Enabled = v; SaveSettings(); });
         seeds.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
         seedRow.AddChild(seeds);
-        var priority = new OptionButton { TooltipText = "Custom order: plots get the first seed you can plant.\nXP / hour: the most Farming XP per hour, with your bonuses.\nGP / hour: the most gold per hour from the raw, unprocessed crop.\nFewest crops in bank: plots get the seed whose crop (what you harvest, not the seed) you have the fewest of, counting the grain mill's stored goods too.\nMastery tasks: easiest unfinished Mastery Guild task first, then the one closest to done." };
+        var priority = new OptionButton().Tip("Custom order: plots get the first seed you can plant.\nXP / hour: the most Farming XP per hour, with your bonuses.\nGP / hour: the most gold per hour from the raw, unprocessed crop.\nFewest crops in bank: plots get the seed whose crop (what you harvest, not the seed) you have the fewest of, counting the grain mill's stored goods too.\nMastery tasks: easiest unfinished Mastery Guild task first, then the one closest to done.");
         var sorts = Sorts(cat, s);
         foreach (var (_, label) in sorts) priority.AddItem(label);
         priority.Selected = Math.Max(0, sorts.FindIndex(p => p.id == s.Priority));
@@ -929,7 +928,7 @@ public partial class MeowFarm : IMod
             priority.AddThemeIconOverride("arrow", new ImageTexture());
             priority.MouseFilter = Control.MouseFilterEnum.Ignore;
             priority.FocusMode = Control.FocusModeEnum.None;
-            priority.TooltipText = "";
+            priority.Tip("");
         }
         seedRow.AddChild(priority);
         seedRow.AddChild(ResetButton("Back to highest level first", () => s.Order = DefaultOrder(cat).Select(r => r.Id).ToList()));
@@ -977,7 +976,7 @@ public partial class MeowFarm : IMod
                     ApplySwitches(cat, plot);   // no longer ignored: the buttons apply to it again
                     Callable.From(BuildPanels).CallDeferred();   // the automation icons count only the plots not ignored
                 });
-                box2.TooltipText = $"{plot.Plot.DisplayName.Text}\nAbout {FormatWine(WinePerDay(plot))} Wine a day";
+                box2.Tip($"{plot.Plot.DisplayName.Text}\nAbout {FormatWine(WinePerDay(plot))} Wine a day");
                 ignoreRow.AddChild(box2);
             }
             box.AddChild(ignoreRow);
@@ -1088,7 +1087,7 @@ public partial class MeowFarm : IMod
         var locked = plots.Select(p => p.SelectedRecipe).Where(r => r?.AutomationRequirements?.AreMet == false)
             .Select(r => r!.Recipe.DisplayName.Text).Distinct().ToList();
         if (locked.Count > 0) tip += $"\nAutomation not unlocked yet for: {string.Join(", ", locked)}";
-        b.TooltipText = tip;
+        b.Tip(tip);
 
         b.Pressed += () =>
         {

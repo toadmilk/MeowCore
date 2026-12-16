@@ -299,21 +299,21 @@ public partial class MeowFarm
         void Dim() => options.Modulate = new Color(1, 1, 1, s.Enabled ? 1f : 0.6f);
         BaseButton auto = Ui.Check("Auto mill", s.Enabled, v => { s.Enabled = v; SaveSettings(); Dim(); });
         auto.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
-        auto.TooltipText = "Keeps the mill running: starts it again (Toggle Grain Mill) whenever it has stopped and the "
-            + "product can be made, and does the ticked options below. Turn it off to stop the mill by hand.";
+        auto.Tip("Keeps the mill running: starts it again (Toggle Grain Mill) whenever it has stopped and the "
+            + "product can be made, and does the ticked options below. Turn it off to stop the mill by hand.");
         title.AddChild(auto);
         box.AddChild(title);
         box.AddChild(options);
         Dim();
         box = options;
         BaseButton offline = Ui.Check("Work while offline", s.WorkOffline, v => { s.WorkOffline = v; SaveSettings(); });
-        offline.TooltipText = "Keeps working while the game catches up on time you were away. Off: waits until it's done.";
+        offline.Tip("Keeps working while the game catches up on time you were away. Off: waits until it's done.");
         box.AddChild(offline);
 
         // Deposit
         BaseButton fed = Ui.Check("Keep stored goods topped up", s.KeepFed, v => { s.KeepFed = v; SaveSettings(); });
-        fed.TooltipText = "Each time a Mill Farm crop is harvested, moves crops from your bank into the mill's stored goods "
-            + "(what the Deposit buttons do), as far as there is room.";
+        fed.Tip("Each time a Mill Farm crop is harvested, moves crops from your bank into the mill's stored goods "
+            + "(what the Deposit buttons do), as far as there is room.");
         box.AddChild(fed);
         // which crops: green ones are topped up (a newly selected one right away)
         var crops = (_mill.Data?.StorageItems ?? (IReadOnlyList<Item>)Array.Empty<Item>()).ToList();
@@ -326,7 +326,7 @@ public partial class MeowFarm
         keepRow.AddChild(new Label { Text = "leave in the bank:", VerticalAlignment = VerticalAlignment.Center });
         SpinBox keep = Ui.Number(0, 1_000_000_000, s.BankKeep);
         keep.CustomMinimumSize = new Vector2(110, 0);
-        keep.TooltipText = "This many of each crop always stay in your bank.";
+        keep.Tip("This many of each crop always stay in your bank.");
         keep.ValueChanged += v => { s.BankKeep = Math.Max(0, (int)v); SaveSettings(); };
         keepRow.AddChild(keep);
         box.AddChild(Ui.Indent(keepRow, 28));
@@ -336,11 +336,11 @@ public partial class MeowFarm
         switchRow.AddThemeConstantOverride("separation", 8);
         BaseButton sw = Ui.Check("Switch product", s.Switch, v => { s.Switch = v; SaveSettings(); });
         sw.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
-        sw.TooltipText = "Picks the product by your priority. It only switches when a product is finished or the current "
-            + "one can't be made, so no progress is lost.";
+        sw.Tip("Picks the product by your priority. It only switches when a product is finished or the current "
+            + "one can't be made, so no progress is lost.");
         switchRow.AddChild(sw);
         switchRow.AddChild(Ui.Spacer());
-        var priority = new OptionButton { TooltipText = "Custom order: the first product the mill can make.\nFewest in bank: the product you have the least of." };
+        var priority = new OptionButton().Tip("Custom order: the first product the mill can make.\nFewest in bank: the product you have the least of.");
         priority.AddItem("Custom order");
         priority.AddItem("Fewest in bank");
         priority.Selected = s.Priority == PriorityLowest ? 1 : 0;

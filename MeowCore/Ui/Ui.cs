@@ -289,7 +289,7 @@ public static class Ui
             flow.AddThemeConstantOverride("v_separation", 4);
             foreach (var (it, q) in found)
             {
-                var chip = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Pass, TooltipText = ItemText.Name(it, q) };
+                var chip = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Pass }.Tip(ItemText.Name(it, q));
                 chip.AddThemeConstantOverride("separation", 3);
                 chip.AddChild(Icon(it.Icon, 22));
                 chip.AddChild(Kit.Label($"{q:N0}x"));

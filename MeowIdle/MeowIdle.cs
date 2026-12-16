@@ -45,7 +45,7 @@ namespace MeowIdle;
 /// Only skills that need no materials. Also when a character opens (before offline progress is worked out), and
 /// once during the offline catch-up if the action stops there.</para>
 /// </summary>
-public class MeowIdle : IMod
+public partial class MeowIdle : IMod
 {
     // ---------- settings (per character: mods\MeowIdle\settings.json) ----------
     public sealed class Settings
@@ -58,6 +58,7 @@ public class MeowIdle : IMod
         public bool UseBait { get; set; } = false;   // Hunting: the animal's Use bait checkbox, set this way at each start
         public bool FishingBait { get; set; } = false;   // Fishing: pick a bait at each start (off: no bait)
         public bool UseAuroras { get; set; } = true;     // the chosen skill's Aurora on (or paused when off)
+        public bool UnlimitedOffline { get; set; } = false;   // no 24 hour limit on offline progress (MeowIdle.Offline.cs)
     }
 
     public sealed class Prefs
@@ -147,8 +148,9 @@ public class MeowIdle : IMod
         ctx.Frame += OnFrame;
         GameSession.Opened += OnCharacterOpened;
         GameSession.Closed += OnCharacterClosed;
+        GameSession.OfflineStarted += OnOfflineStarted;
         GameSession.OfflineTick += OfflineTick;
-        GameSession.OfflineEnded += _ => { _offlineRetried = false; _notified = null; };
+        GameSession.OfflineEnded += _ => { _offlineRetried = false; _notified = null; _cutTo = null; };
 
         MeowcoreApi.RegisterFeature("meowidle", Title, "Asks before exiting while idle, and trains a skill when you're doing nothing.",
             icon: () => _icon,
@@ -208,6 +210,7 @@ public class MeowIdle : IMod
         _checkAurora = true;
         _icon ??= Ui.LoadTexture("res://Assets/Items/SandsofTime.png");   // an hourglass
         HookPauseMenu();
+        HookSleep();
         TryTrain();   // opened before offline progress: train through it
     }
 
@@ -962,6 +965,7 @@ public class MeowIdle : IMod
         box.AddChild(how);
 
         body.AddChild(_checks.Add("Ask before exiting while idle", () => _settings.ConfirmExit, v => { _settings.ConfirmExit = v; SaveSettings(); }));
+        body.AddChild(_checks.Add("Unlimited offline time", () => _settings.UnlimitedOffline, v => { _settings.UnlimitedOffline = v; SaveSettings(); }));
         Label note = Ui.Dim("Idle means no skill or combat running.");
         note.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         note.CustomMinimumSize = new Vector2(200, 0);
@@ -1032,7 +1036,7 @@ public class MeowIdle : IMod
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", 8);
         _list.AddChild(row);
-        var priority = new OptionButton { TooltipText = string.Join("\n", sorts.Select(x => SortHelp[x.id])) };
+        var priority = new OptionButton().Tip(string.Join("\n", sorts.Select(x => SortHelp[x.id])));
         foreach (var (_, label) in sorts) priority.AddItem(label);
         priority.Selected = Math.Max(0, sorts.FindIndex(x => x.id == p.Priority));
         priority.ItemSelected += i => { p.Priority = sorts[(int)i].id; SaveSettings(); };

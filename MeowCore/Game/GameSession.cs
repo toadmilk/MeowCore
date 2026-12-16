@@ -45,6 +45,10 @@ public static class GameSession
     /// are raised there, and ctx.Frame stops. See <see cref="OfflineTick"/>.</summary>
     public static bool Offline => s_offline;
 
+    /// <summary>The offline catch-up is about to start (main thread, before its first tick). The character is already
+    /// opened.</summary>
+    public static event Action<Game>? OfflineStarted;
+
     /// <summary>
     /// Raised once per game tick during the offline catch-up, on the game's own thread, between the game's own
     /// steps. The place to act on what your game-event handlers noted, with the game's own methods, the same as
@@ -97,6 +101,7 @@ public static class GameSession
         s_changed = true;
         if (Look()) s_unseen = true;   // MeowCore's next frame does the rest of its upkeep
         if (Current is not Game game) return;
+        Raise(OfflineStarted, game, "offline starting");
         try
         {
             s_ticks = game.CharacterStatistics.Statistics;

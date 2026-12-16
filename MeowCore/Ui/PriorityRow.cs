@@ -33,7 +33,7 @@ public static class PriorityRow
         row.AddChild(check);
         if (sorts.Count > 0)
         {
-            var dropdown = new OptionButton { TooltipText = tooltip ?? "" };
+            var dropdown = new OptionButton().Tip(tooltip);
             foreach (string s in sorts) dropdown.AddItem(s);
             dropdown.Selected = Math.Clamp(selected, 0, sorts.Count - 1);
             dropdown.ItemSelected += i => { pick((int)i); saved(); };

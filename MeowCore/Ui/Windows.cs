@@ -131,6 +131,7 @@ sealed class KitWin : WinBase
         _w.Closed += Closed;   // its own Close button, or Close() below
         _w.MeowFixedSize();
         _w.MeowCloseX();   // the game's red X instead of a "Close" button
+        GameTips.HookAll(_w.Root);   // the kit's own buttons
     }
 
     public override VBoxContainer Body => _w.Body;

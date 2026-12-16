@@ -64,8 +64,7 @@ public sealed class PriorityIcons
             {
                 ToggleMode = true, ButtonPressed = !_disabled.Contains(id),
                 CustomMinimumSize = new Vector2(_tile, _tile),
-                TooltipText = e.Tooltip,
-            };
+            }.Tip(e.Tooltip);
             Ui.StyleToggle(tile);
             TextureRect pic = TileIcon(tile, e.Icon);
             if (e.Dim) pic.Modulate = new Color(1, 1, 1, 0.45f);

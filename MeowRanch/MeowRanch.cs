@@ -357,7 +357,7 @@ public partial class MeowRanch : IMod
         top.AddChild(_checks.Add("Toggles on ranching page", () => _settings.ShowPageToggles, v => { _settings.ShowPageToggles = v; SaveSettings(); }));
         top.AddChild(_checks.Add("Show notifications", () => _settings.ShowNotifications, v => { _settings.ShowNotifications = v; SaveSettings(); }));
         Control offline = _checks.Add("Work while offline", () => _settings.WorkOffline, v => { _settings.WorkOffline = v; SaveSettings(); });
-        offline.TooltipText = "Keeps working while the game catches up on time you were away. Off: waits until it's done.";
+        offline.Tip("Keeps working while the game catches up on time you were away. Off: waits until it's done.");
         top.AddChild(offline);
 
         var careRow = new VBoxContainer();
@@ -380,7 +380,7 @@ public partial class MeowRanch : IMod
         belowRow.AddThemeConstantOverride("separation", Ui.IconGap);
         belowRow.AddChild(new Label { Text = "when below", VerticalAlignment = VerticalAlignment.Center });
         _below = Ui.Number(1, 100, _settings.RepairBelow);
-        _below.Suffix = "%";
+        _below.Format = "%d %%";
         _below.CustomMinimumSize = new Vector2(80, 0);
         _below.ValueChanged += v => { _settings.RepairBelow = Math.Clamp((int)v, 1, 100); SaveSettings(); };
         belowRow.AddChild(_below);

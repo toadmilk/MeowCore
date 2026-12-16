@@ -2,7 +2,7 @@
 
 <img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/header.png" alt="Meow Core" width="900">
 
-![Tested on Melvor Idle 2 v0.11.8](https://img.shields.io/badge/tested%20on%20Melvor%20Idle%202-v0.11.8-6b4f2a)
+![Tested on Melvor Idle 2 v0.11.9](https://img.shields.io/badge/tested%20on%20Melvor%20Idle%202-v0.11.9-6b4f2a)
 [![Nexus Mods](https://img.shields.io/badge/Nexus%20Mods-download-d98f40)](https://www.nexusmods.com/melvoridle2/mods/107)
 
 Sick of opening and selling bird nests? Over pressing the repair enclosure button for the 20th time today? Annoyed at constantly swapping the crop you're growing, or crafting just the right ratios of runes, to the point where you just use melee for fewer kills an hour? Then these are the mods for you.
@@ -11,7 +11,7 @@ Quality-of-life automation for Melvor Idle 2:
 
 - **Pick what you want.** Each mod is separate and highly customisable, so you automate as much or as little as you like.
 - **Opinionated.** Each one starts with the choices I'd make myself, so it works well straight away. Every choice can be changed in its window.
-- **No advantage.** They only do what you could do by hand, through the game's own buttons and rules. For example, Meow Farm only uses the game's own farming automations, with their costs, and skips seeds you haven't unlocked automation for.
+- **No advantage.** They only do what you could do by hand, through the game's own buttons and rules. For example, Meow Farm only uses the game's own farming automations, with their costs, and skips seeds you haven't unlocked automation for. The one exception is Meow Idle's unlimited offline time, which is off unless you turn it on.
 
 They're designed to improve the vanilla Melvor Idle 2 experience, not take away from it.
 
@@ -37,7 +37,7 @@ They're designed to improve the vanilla Melvor Idle 2 experience, not take away 
 
 ### Meow Idle
 
-`MeowIdle/`: For when your character is doing nothing. Asks before Main Menu or Quit to Desktop while no skill or combat is running, and can train a skill whenever you go idle (Woodcutting, Mining, Fishing, trapless Hunting or Astrology), including before offline progress. It picks what to train by your custom order, XP / hour, GP / hour, fewest in bank, Mastery tasks or, for Astrology, least majors, and can use that skill's auroras.
+`MeowIdle/`: For when your character is doing nothing. Asks before Main Menu or Quit to Desktop while no skill or combat is running, and can train a skill whenever you go idle (Woodcutting, Mining, Fishing, trapless Hunting or Astrology), including before offline progress. It picks what to train by your custom order, XP / hour, GP / hour, fewest in bank, Mastery tasks or, for Astrology, least majors, and can use that skill's auroras. Can also remove the game's 24 hour limit on offline progress (off by default).
 
 <img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meow-idle.png" alt="Meow Idle" width="580">
 
@@ -71,7 +71,7 @@ Melvor Idle 2 with a mod loader:
 [Astrolabe Loader](https://github.com/Astrolabe-Melvor/loader) or
 [Melvor Mod Loader](https://github.com/falorfrozen-cmd/MelvorModLoader).
 Both work; Astrolabe is slightly more feature-rich.
-Tested on Melvor Idle 2 v0.11.8 with Astrolabe Loader 0.5.8 and Melvor Mod Loader 0.3.1.
+Tested on Melvor Idle 2 v0.11.9 with Astrolabe Loader 0.5.11 (the game needs 0.5.11 or newer), and on v0.11.8 with Melvor Mod Loader 0.3.1.
 
 ## Installing
 
@@ -95,7 +95,7 @@ added. [MeowCore/README.md](https://github.com/toadmilk/MeowCore/blob/main/MeowC
 
 ## Credits
 
-Inspired by **SEMI** (Scripting Engine for Melvor Idle). Huge thanks to **Psycast** and **TehAlpacalypse** for creating [SEMI Core](https://mod.io/g/melvoridle/m/semi-core#description) and all of its submods, which these mods are based off. I also worked on [SEMI's Auto Farming](https://mod.io/g/melvoridle/m/semi-auto-farming#description) & [SEMI's Auto Runecrafting](https://mod.io/g/melvoridle/m/semi-auto-runecrafting#description), specifically on the Into the Abyss expansion updates.
+Inspired by **SEMI** (Scripting Engine for Melvor Idle). Huge thanks to **Psycast** and **TehAlpacalypse** for creating [SEMI Core](https://mod.io/g/melvoridle/m/semi-core#description) and all of its submods, which these mods are inspired by. I also worked on [SEMI's Auto Farming](https://mod.io/g/melvoridle/m/semi-auto-farming#description) & [SEMI's Auto Runecrafting](https://mod.io/g/melvoridle/m/semi-auto-runecrafting#description), specifically on the Into the Abyss expansion updates.
 
 The windows and buttons use the **Astrolabe UI** kit from the [Astrolabe Loader](https://github.com/Astrolabe-Melvor/loader). Thanks to **Elocrypt** for making Astrolabe.
 

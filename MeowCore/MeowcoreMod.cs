@@ -269,7 +269,7 @@ public class MeowcoreMod : IMod
                     case Button b when string.Equals(b.Text.Trim(), "Guide", StringComparison.OrdinalIgnoreCase):
                         b.Text = "Meow Core"; labels++; break;
                 }
-                if (n is Control c) { c.TooltipText = c.TooltipText.Length > 0 ? "Meow Core" : ""; }
+                if (n is Control { TooltipText.Length: > 0 } c) c.Tip("Meow Core");
             }
             // the icon: the TextureRect showing the guide book, else the first TextureRect with a texture
             TextureRect? iconRect = AllNodes(copy).OfType<TextureRect>().FirstOrDefault(t => t.Texture?.ResourcePath.Contains("GuideBook", StringComparison.OrdinalIgnoreCase) == true)
@@ -425,7 +425,7 @@ public class MeowcoreMod : IMod
     // A clear button over the whole entry, so a copy that is not itself a button can be clicked.
     Button AddOverlay(Control over)
     {
-        var btn = new Button { Name = "MeowcoreClick", Flat = true, TooltipText = "Meow Core", FocusMode = Control.FocusModeEnum.None };
+        var btn = new Button { Name = "MeowcoreClick", Flat = true, FocusMode = Control.FocusModeEnum.None }.Tip("Meow Core");
         btn.AddThemeStyleboxOverride("normal", new StyleBoxEmpty());
         btn.AddThemeStyleboxOverride("hover", new StyleBoxEmpty());
         btn.AddThemeStyleboxOverride("pressed", new StyleBoxEmpty());
@@ -472,9 +472,9 @@ public class MeowcoreMod : IMod
     {
         var btn = new Button
         {
-            Name = "MeowcoreEntry", Flat = true, TooltipText = "Meow Core",
+            Name = "MeowcoreEntry", Flat = true,
             CustomMinimumSize = new Vector2(guideEntry != null ? 64 : 100, guideEntry?.Size.Y ?? 44),
-        };
+        }.Tip("Meow Core");
         if (guideEntry != null) { btn.SizeFlagsVertical = guideEntry.SizeFlagsVertical; btn.SizeFlagsHorizontal = guideEntry.SizeFlagsHorizontal; }
 
         var box = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore, Alignment = BoxContainer.AlignmentMode.Center };
