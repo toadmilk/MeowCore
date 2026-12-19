@@ -10,7 +10,7 @@ namespace Meowcore;
 /// the scene tree's NodeAdded says so, and <c>found</c> runs once the page is ready. Nothing is polled.
 /// Call <see cref="Search"/> when a character opens, for a page that was already there.
 /// </summary>
-public sealed class PageFinder<T> where T : Node
+public sealed class PageFinder<T> : IPageFinder where T : Node
 {
     readonly Action<T> _found;
     readonly Func<T, bool>? _accept;
@@ -21,7 +21,7 @@ public sealed class PageFinder<T> where T : Node
     {
         _found = found;
         _accept = accept;
-        Ui.Tree.NodeAdded += n => { if (n is T page) Hand(page); };
+        PageFinders.Add(this);
     }
 
     /// <summary>One search of the scene, for a page that is already built.</summary>
@@ -34,6 +34,8 @@ public sealed class PageFinder<T> where T : Node
         }
         foreach (T page in All(Ui.Tree.Root)) Hand(page);
     }
+
+    void IPageFinder.Offer(Node node) { if (node is T page) Hand(page); }
 
     static IEnumerable<T> All(Node node)
     {
@@ -60,5 +62,46 @@ public sealed class PageFinder<T> where T : Node
         for (Node? n = node.GetParent(); n != null; n = n.GetParent())
             if (n is TPage) return true;
         return false;
+    }
+}
+
+/// <summary>A <see cref="PageFinder{T}"/> of any type.</summary>
+public interface IPageFinder
+{
+    /// <summary>Hands the node over if it is of the finder's type.</summary>
+    internal void Offer(Node node);
+}
+
+/// <summary>All page finders, behind one NodeAdded handler: the game adds thousands of nodes when a page opens, and
+/// every handler of its own would be called for each of them.</summary>
+public static class PageFinders
+{
+    static readonly List<IPageFinder> s_all = new();
+
+    internal static void Add(IPageFinder finder)
+    {
+        s_all.Add(finder);
+        if (s_all.Count == 1) Ui.Tree.NodeAdded += n => Offer(n, s_all);
+    }
+
+    /// <summary>One search of the scene for several finders together (every node of their types, not just the first).</summary>
+    public static void Search(params IPageFinder[] finders)
+    {
+        var left = new Stack<Node>();
+        left.Push(Ui.Tree.Root);
+        while (left.TryPop(out Node? node))
+        {
+            foreach (Node child in node.GetChildren()) left.Push(child);
+            Offer(node, finders);
+        }
+    }
+
+    static void Offer(Node node, IReadOnlyList<IPageFinder> finders)
+    {
+        for (int i = 0; i < finders.Count; i++)
+        {
+            try { finders[i].Offer(node); }   // one that fails doesn't stop the others
+            catch (Exception ex) { MeowcoreApi.Log($"A page could not be handed over: {ex.Message}"); }
+        }
     }
 }

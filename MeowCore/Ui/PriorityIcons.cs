@@ -24,7 +24,7 @@ public sealed class PriorityIcons
     readonly Func<string, Entry?> _entry;
     readonly Action _changed;
     readonly int _tile;
-    readonly bool _reorder;
+    readonly bool _reorder, _locked;
     readonly Container _grid;
     readonly List<(string id, Button tile)> _tiles = new();
 
@@ -34,9 +34,10 @@ public sealed class PriorityIcons
     bool _dragging;
     TextureRect? _ghost;
 
-    public PriorityIcons(List<string> order, List<string> disabled, Func<string, Entry?> entry, Action changed, int columns = 10, int tileSize = 48, bool reorder = true, int gap = 4)
+    public PriorityIcons(List<string> order, List<string> disabled, Func<string, Entry?> entry, Action changed, int columns = 10, int tileSize = 48, bool reorder = true, int gap = 4, bool locked = false)
     {
         _reorder = reorder;   // false: click only (the order doesn't matter)
+        _locked = locked;     // true: nothing can be clicked (the tooltips still show)
         _order = order;
         _disabled = disabled;
         _entry = entry;
@@ -100,6 +101,7 @@ public sealed class PriorityIcons
         {
             case InputEventMouseButton { ButtonIndex: MouseButton.Left } mb:
                 tile.AcceptEvent();
+                if (_locked) break;
                 if (mb.Pressed)
                 {
                     _pressed = index;

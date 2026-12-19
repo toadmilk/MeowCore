@@ -55,9 +55,30 @@ public sealed class ToolbeltLists
     public List<Item> Utilities { get; private set; } = new();
     public IEnumerable<Item> Items => Potions.Concat(Utilities);
 
-    public ToolbeltLists(ListDef potion, ListDef utility, Func<Game?> game, Func<IToolbeltEntity?> entity,
+    // ---------- which mod fills which slots ----------
+    static readonly List<(string mod, Func<IToolbeltEntity?> entity, string category, Func<bool> on)> s_managed = new();
+
+    /// <summary>The category of fishing bait, which isn't in the toolbelt, for <see cref="Manage"/>.</summary>
+    public const string Bait = "Bait";
+
+    /// <summary>Says that a mod fills a skill's toolbelt slots of one category while <paramref name="on"/> is true, so
+    /// other mods (Meow Remind) leave them to it. Call it once per mod and category.</summary>
+    public static void Manage(string mod, Func<IToolbeltEntity?> entity, string category, Func<bool> on) =>
+        s_managed.Add((mod, entity, category, on));
+
+    /// <summary>The mod that fills this skill's slots of one category now ("Meow Farm"), or null.</summary>
+    public static string? ManagedBy(object skill, string category) =>
+        s_managed.FirstOrDefault(m => m.category == category && ReferenceEquals(m.entity(), skill) && m.on()).mod;
+
+    // mod: the mod's name, and on: whether it is switched on (see ManagedBy). Null: other mods don't leave the slots to it.
+    public ToolbeltLists(string mod, Func<bool>? on, ListDef potion, ListDef utility, Func<Game?> game, Func<IToolbeltEntity?> entity,
         Func<ToolbeltSettings> settings, Action<string> log)
     {
+        if (on != null)
+        {
+            Manage(mod, entity, potion.SlotCategory, () => on() && settings().PotionsEnabled);
+            Manage(mod, entity, utility.SlotCategory, () => on() && settings().UtilityEnabled);
+        }
         _potion = potion;
         _utility = utility;
         _game = game;

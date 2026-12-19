@@ -102,7 +102,7 @@ public partial class MeowRanch : IMod
         _store = new CharacterSettings<Settings>(ctx.Directory);
         ctx.Frame += OnFrame;
         _page = new PageControls(() => _settings, SaveSettings, () => _icon, () => _icon, ToggleWindow, ctx.Log);
-        _toolbelt = new ToolbeltLists(RanchPotions, RanchUtility, () => _game, () => _ranching, () => _settings.Toolbelt, ctx.Log);
+        _toolbelt = new ToolbeltLists(Title, () => _settings.Enabled, RanchPotions, RanchUtility, () => _game, () => _ranching, () => _settings.Toolbelt, ctx.Log);
 
         GameSession.Opened += OnCharacterOpened;
         GameSession.Closed += OnCharacterClosed;

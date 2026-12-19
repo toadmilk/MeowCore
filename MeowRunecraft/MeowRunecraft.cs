@@ -116,7 +116,7 @@ public partial class MeowRunecraft : IMod
             icon: () => _icon,
             open: ShowWindow,
             enabled: () => _settings.Enabled);
-        MeowcoreApi.AddKey(ctx, Title, ShowWindow, Key.F7);   // F7 opens and closes the window (changeable in F1)
+        MeowcoreApi.AddKey(ctx, Title, ShowWindow, Key.F8);   // F8 opens and closes the window (changeable in F1)
     }
 
     void OnCharacterOpened(Game game)
@@ -425,7 +425,7 @@ public partial class MeowRunecraft : IMod
         try
         {
             if (action.SelectedRecipe != rune) action.SelectRecipe(rune);
-            action.StartCreating();
+            AutoStart.Run(action.StartCreating);
         }
         finally { _switching = false; }
     }
@@ -469,7 +469,7 @@ public partial class MeowRunecraft : IMod
         _current = null;
         if (_mining.Action.IsStarted && _mining.Action.CurrentRock == rock) return;   // the Mine button on the same rock stops it
         _switching = true;
-        try { _mining.Action.SelectRock(rock); }
+        try { AutoStart.Run(() => _mining!.Action.SelectRock(rock)); }
         finally { _switching = false; }
         if (!_mining.Action.IsStarted) Stop($"couldn't mine {ItemText.Name(essence, 2)}.");
     }

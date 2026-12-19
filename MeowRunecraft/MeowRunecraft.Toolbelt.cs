@@ -33,9 +33,12 @@ public partial class MeowRunecraft
     const string ToolSlot = "RunecraftingTool";
 
     ToolbeltLists? _toolbelt;
-    ToolbeltLists Toolbelt => _toolbelt ??= new ToolbeltLists(RcPotions, RcUtility, () => _game, () => _rc,
-        () => _settings.Toolbelt, _ctx.Log);
+    ToolbeltLists Toolbelt => _toolbelt ??= NewToolbelt();
     Item? _runegrafter;
+
+    // on: null, so Meow Remind still reminds you for runecrafting (you can also craft without this mod); it waits a
+    // moment first, in case these slots are about to be filled.
+    ToolbeltLists NewToolbelt() => new(Title, null, RcPotions, RcUtility, () => _game, () => _rc, () => _settings.Toolbelt, _ctx.Log);
 
     void ToolbeltOpened()
     {

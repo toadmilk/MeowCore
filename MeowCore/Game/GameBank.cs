@@ -69,6 +69,9 @@ public static class GameBank
         return set;
     }
 
+    /// <summary>Whether you have ever found <paramref name="item"/> (the game's own count, as in its Completion Log).</summary>
+    public static bool IsFound(Item item) => Entity != null && Entity.Statistics.ItemFound.GetValue(item) > 0;
+
     /// <summary>Whether every bank slot is taken (a new kind of item would not fit).</summary>
     public static bool IsFull => Entity != null && Entity.Inventory.Stacks.Count >= Entity.Inventory.MaxStacks;
 

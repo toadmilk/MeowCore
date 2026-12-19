@@ -19,7 +19,7 @@ They're designed to improve the vanilla Melvor Idle 2 experience, not take away 
 
 ### Meow Core
 
-`MeowCore/`: The shared base. Adds a Meow Core entry to the top bar and a menu listing the installed Meow Core mods (also opened with **F2**). Each mod's window has its own key too: **F3** Sell, **F4** Farm, **F5** Ranch, **F6** Idle, **F7** Runecraft, **F8** Open, **F9** Bury. All keys can be changed in the loader's F1 menu. Other mods build on it. Details: [MeowCore/README.md](https://github.com/toadmilk/MeowCore/blob/main/MeowCore/README.md).
+`MeowCore/`: The shared base. Adds a Meow Core entry to the top bar and a menu listing the installed Meow Core mods (also opened with **F2**). Each mod's window has its own key too: **F3** Sell, **F4** Farm, **F5** Ranch, **F6** Idle, **F7** Remind, **F8** Runecraft, **F10** Open (Bury has none to start with). All keys can be changed in the loader's F1 menu. Other mods build on it. Details: [MeowCore/README.md](https://github.com/toadmilk/MeowCore/blob/main/MeowCore/README.md).
 
 <img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meowcore-menu.png" alt="Meow Core" width="600">
 
@@ -52,6 +52,12 @@ They're designed to improve the vanilla Melvor Idle 2 experience, not take away 
 `MeowRanch/`: Repairs enclosures and pets animals, refills an enclosure by your priority when an animal dies (keeping a gold floor), feeds the treats you allow while you have enough, and keeps the ranching toolbelt filled. Keeps working during the game's offline catch-up (Work while offline).
 
 <img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meow-ranch.png" alt="Meow Ranch" width="900">
+
+### Meow Remind
+
+`MeowRemind/`: Reminds you to use your food, potions and consumables, with a notification and red marks, and tells you when you run out. Choose the items for each skill. Does not swap for you, only sends notifications.
+
+<img src="https://raw.githubusercontent.com/toadmilk/MeowCore/main/docs/meow-remind.png" alt="Meow Remind" width="600">
 
 ### Meow Runecraft
 

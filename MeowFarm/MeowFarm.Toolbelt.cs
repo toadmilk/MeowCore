@@ -36,7 +36,7 @@ public partial class MeowFarm
     static bool IsPoisonPod(Item i) => Ids.Local(i.Id) == "PoisonPod";
 
     ToolbeltLists? _toolbelt;
-    ToolbeltLists Toolbelt => _toolbelt ??= new ToolbeltLists(FarmPotions, FarmUtility, () => _game, () => _farming,
+    ToolbeltLists Toolbelt => _toolbelt ??= new ToolbeltLists(Title, () => _settings.Enabled, FarmPotions, FarmUtility, () => _game, () => _farming,
         () => _settings.Toolbelt, _ctx.Log);
 
     // On load: the lists brought up to date, plus the changes made to farming's defaults since they were first saved.

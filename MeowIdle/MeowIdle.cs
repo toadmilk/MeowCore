@@ -150,12 +150,15 @@ public partial class MeowIdle : IMod
         GameSession.Closed += OnCharacterClosed;
         GameSession.OfflineStarted += OnOfflineStarted;
         GameSession.OfflineTick += OfflineTick;
-        GameSession.OfflineEnded += _ => { _offlineRetried = false; _notified = null; _cutTo = null; };
+        GameSession.OfflineEnded += _ => { _offlineRetried = false; _notified = null; OnOfflineEnded(); };
 
         MeowcoreApi.RegisterFeature("meowidle", Title, "Asks before exiting while idle, and trains a skill when you're doing nothing.",
             icon: () => _icon,
             open: ShowWindow,
             enabled: () => _settings.ConfirmExit || _settings.TrainWhenIdle);
+        // while fishing is the skill it trains, it picks the bait (or none) itself
+        ToolbeltLists.Manage(Title, () => ChosenSkill() is { } s && _entities.TryGetValue(s.Id, out object? e) ? e as FishingEntity : null,
+            ToolbeltLists.Bait, () => _settings.TrainWhenIdle);
         MeowcoreApi.AddKey(ctx, Title, ShowWindow, Key.F6);   // F6 opens and closes the window (changeable in F1)
     }
 
@@ -387,16 +390,14 @@ public partial class MeowIdle : IMod
                         () => 0,
                         () => AstrologyActionComponent.AreConstellationRequirementsMet(c),
                         () => astro.Action.StudyConstellation(c),   // the Study button
-                        () => (c.AvailableMajorNodeCount, c.Constellation.MajorNodes.Count),
+                        () => (MajorsReached(c), c.Constellation.MajorNodes.Count),
                         () => astro.Action.IsStarted && astro.Action.StudiedConstellation == c)
                     {
                         Shown = () => Met(c.Constellation.DisplayRequirements),
                         Level = Level(c.Constellation.Requirements),
                     };
                 }).ToList(),
-                () => astro.Action.ActiveConstellations.Values.All(c =>
-                    c.AvailableMajorNodeCount >= c.Constellation.MajorNodes.Count
-                    && c.AvailableMinorNodeCount >= c.Constellation.MinorNodes.Count)));
+                () => astro.Action.ActiveConstellations.Values.All(c => c.AvailableMinorNodeCount >= c.Constellation.MinorNodes.Count)));
 
         foreach (GameEntity entity in entities.OfType<GameEntity>().Where(e => skills.Any(s => s.Id == e.Id)))
         {
@@ -669,6 +670,11 @@ public partial class MeowIdle : IMod
         }
     }
 
+    // The majors a constellation's knowledge has reached. The game's own count (AvailableMajorNodeCount) only goes up
+    // as you unlock minor nodes by hand, so offline or while you leave them, it would never move on.
+    static int MajorsReached(ActiveAstrologyConstellation c) =>
+        Math.Min(c.Constellation.MajorNodes.Count, c.AvailableMinorNodeCount / Math.Max(1, c.Constellation.MinorNodesPerMajorNode));
+
     static (int reached, int total)? Majors(Activity a)
     {
         try { return a.Majors?.Invoke(); } catch { return null; }
@@ -688,7 +694,7 @@ public partial class MeowIdle : IMod
             if (!running()) { _started = null; return; }   // you picked something else since: leave it
             Activity? next = Ranked(skill).FirstOrDefault(a => a.Unlocked());
             if (next == null || ReferenceEquals(next, _started)) return;
-            next.Start();
+            AutoStart.Run(next.Start);
             _started = next;
             if (Notify(next))
                 RecentEvents.Post(_game, Title, (order == PriorityMajors ? "Now studying for its next major:\n" : order == PriorityMastery ? "Now studying for a Mastery task:\n" : "Now studying:\n")
@@ -783,7 +789,7 @@ public partial class MeowIdle : IMod
             activity = Ranked(skill).FirstOrDefault(a => a.Unlocked());
             if (activity == null) return;
             _lastStart = now;
-            activity.Start();
+            AutoStart.Run(activity.Start);
             _started = activity;
             _checkAurora = true;
         }
@@ -953,7 +959,7 @@ public partial class MeowIdle : IMod
         _trainParts.Clear();
         _trainParts.Add(panel);
         _trainParts.Add(auroras);
-        _skillBox = Dropdown();
+        _skillBox = Ui.Dropdown();
         _skillBox.ItemSelected += i => SkillPicked((int)i);
         box.AddChild(_skillBox);
         _list = new VBoxContainer();
@@ -991,13 +997,6 @@ public partial class MeowIdle : IMod
             if (GodotObject.IsInstanceValid(c)) c.Modulate = new Color(1, 1, 1, _settings.TrainWhenIdle ? 1f : 0.45f);
     }
 
-    static OptionButton Dropdown()
-    {
-        var box = new OptionButton { SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin };
-        box.AddThemeConstantOverride("icon_max_width", 22);
-        box.GetPopup().AddThemeConstantOverride("icon_max_width", 22);
-        return box;
-    }
 
     void FillSkills()
     {

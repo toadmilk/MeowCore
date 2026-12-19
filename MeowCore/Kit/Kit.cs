@@ -406,10 +406,16 @@ static class Kit
         return c;
     }
 
+    public const int HintSize = 12;
+
+    /// <summary>How wide a text is on one line in the body font, in whole pixels (and one to spare, so it won't wrap).</summary>
+    public static int TextWidth(string text, int size) =>
+        (int)Math.Ceiling(BodyFont.GetStringSize(text, fontSize: size).X) + 1;
+
     /// <summary>A dim line of detail that wraps, for under a setting.</summary>
     public static Label Hint(string text, int width = 560)
     {
-        var l = Label(text, null, 12, "Dim");
+        var l = Label(text, null, HintSize, "Dim");
         l.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         l.CustomMinimumSize = new Vector2(width, 0);
         return l;

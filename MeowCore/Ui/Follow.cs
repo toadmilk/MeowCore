@@ -13,6 +13,7 @@ public sealed class Follow
 {
     readonly Action _changed;
     readonly List<(GodotObject node, Action undo)> _hooks = new();
+    readonly HashSet<Control> _moving = new();   // watched for moving: two controls can share parents
     bool _queued;
 
     public Follow(Action changed) => _changed = changed;
@@ -24,6 +25,7 @@ public sealed class Follow
         if (control == null) return;
         for (Control? c = control; c != null; c = c.GetParentControl())
         {
+            if (!_moving.Add(c)) break;   // then its parents are watched too
             Control at = c;
             at.ItemRectChanged += Queue;
             _hooks.Add((at, () => at.ItemRectChanged -= Queue));
@@ -49,6 +51,7 @@ public sealed class Follow
         foreach (var (node, undo) in _hooks)
             if (GodotObject.IsInstanceValid(node)) undo();
         _hooks.Clear();
+        _moving.Clear();
     }
 
     /// <summary>Run <c>changed</c> at the end of this frame (several changes in one frame run it once).</summary>

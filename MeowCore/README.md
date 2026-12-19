@@ -35,9 +35,9 @@ void ShowMyWindow() { MeowcoreApi.CloseMenu(); win.Open(); }
 The Meow Core button in the top bar (or **F2**) closes every window made this way. F2 is listed in the loader's
 Mods menu (F1), where it can be changed.
 
-To give your window its own key, add `MeowcoreApi.AddKey(ctx, "My Mod", ShowMyWindow, Key.F10);` after
+To give your window its own key, add `MeowcoreApi.AddKey(ctx, "My Mod", ShowMyWindow, Key.F11);` after
 `RegisterFeature`. The key opens the window, and closes it again while it is showing. It is listed in the F1 menu
-too, and skipped if the game already uses that key. Meow Core's own mods use F2 to F9.
+too, and skipped if the game already uses that key. Meow Core's own mods use F2 to F8 and F10. `Key.None` lists it without a key, for the player to pick one.
 
 **4. Settings.** `new CharacterSettings<MySettings>(ctx.Directory)`, then `Load(game)` and `Save(game, s)`.
 Settings are kept per save.
@@ -61,7 +61,7 @@ problem's notice once, and again only after `Resolved`.
 
 **Windows and controls:** `Ui`, in `Ui/`
 - `Ui.MakeWindow`, `Ui.Toggle`: windows that always fit their content.
-- `Btn`, `Check`, `Number`, `KeepAtLeast`, `Heading`, `Hint`, `Dim`, `Indent`, `Icon`, `Spacer`, `LoadTexture`, `Toast`
+- `Btn`, `Check`, `Number`, `KeepAtLeast`, `Heading`, `Hint`, `Dim`, `Indent`, `Icon`, `Spacer`, `LoadTexture`, `Toast`, `Mark`
 - `Section`: an icon and title with a column under it. `Card`: a panel to group sections in.
 - `CardPanel`: a bare panel in the game's worn card look. Use it for any box inside a window (a plain
   `PanelContainer` comes out as a flat black box).

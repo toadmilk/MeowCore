@@ -24,7 +24,7 @@ public class MeowBury : AutoItems<AutoItemsSettings>, IMod
     protected override string Title => "Meow Bury";
     protected override string Hint => "Buries bones and the like as they reach the bank.";
     protected override string SwitchLabel => "Auto bury";
-    protected override Key WindowKey => Key.F9;
+    protected override Key WindowKey => Key.None;   // no key unless you pick one
     protected override int Columns => 8;
 
     // buried during the offline catch-up: one notice per item for all of it, when it ends

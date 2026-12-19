@@ -47,6 +47,19 @@ public static class MeowcoreApi
         FeaturesChanged?.Invoke();
     }
 
+    // ---- alerts ----
+    static readonly HashSet<string> s_alerts = new();
+
+    /// <summary>Puts a red mark on the Meow Core button in the top bar (while any feature has one) and on the feature's
+    /// entry in the menu. <paramref name="id"/> is the one it registered with. Main thread only.</summary>
+    public static void SetAlert(string id, bool on)
+    {
+        if (on ? s_alerts.Add(id) : s_alerts.Remove(id)) s_mod?.Upkeep();
+    }
+
+    internal static bool HasAlert(string id) => s_alerts.Contains(id);
+    internal static bool AnyAlert => s_alerts.Count > 0;
+
     /// <summary>Meowcore's folder (mods\Meowcore): its settings live here.</summary>
     public static string Directory => Path.GetDirectoryName(typeof(MeowcoreApi).Assembly.Location) ?? ".";
 
@@ -67,6 +80,7 @@ public static class MeowcoreApi
     {
         foreach (StringName action in InputMap.GetActions())
         {
+            if (key == Key.None) break;   // no key to start with: the player can pick one in the Mods menu
             if (action.ToString().StartsWith("ui_")) continue;   // Godot's built-in UI actions (F5 refreshes file dialogs), not game keys
             foreach (InputEvent ev in InputMap.ActionGetEvents(action))
                 if (ev is InputEventKey k && (k.Keycode == key || k.PhysicalKeycode == key))

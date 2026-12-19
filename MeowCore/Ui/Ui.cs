@@ -77,14 +77,29 @@ public static class Ui
     /// <summary>A dim line of detail that wraps at <paramref name="width"/> pixels.</summary>
     public static Control Hint(string text, int width = 560) => Kit.Hint(text, width);
 
+    /// <summary>The width at which a <see cref="Hint"/> just fits on one line.</summary>
+    public static int HintWidth(string text) => Kit.TextWidth(text, Kit.HintSize);
+
     /// <summary>A dim one-line label.</summary>
     public static Label Dim(string text) => Kit.Label(text, variation: "Dim");
+
+    /// <summary>A plain label in the game's font.</summary>
+    public static Label Text(string text) => Kit.Label(text);
 
     /// <summary>A kit check box. Use SetPressedNoSignal to change it from code.</summary>
     public static BaseButton Check(string label, bool on, Action<bool> changed)
     {
         CheckBox box = Kit.Check(label, on, changed);
         box.AddThemeConstantOverride("h_separation", IconGap);   // the text clear of the box
+        return box;
+    }
+
+    /// <summary>A dropdown for entries with small icons (AddIconItem), as wide as its text.</summary>
+    public static OptionButton Dropdown()
+    {
+        var box = new OptionButton { SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin };
+        box.AddThemeConstantOverride("icon_max_width", 22);
+        box.GetPopup().AddThemeConstantOverride("icon_max_width", 22);
         return box;
     }
 
@@ -219,6 +234,34 @@ public static class Ui
         b.AddThemeStyleboxOverride("pressed", k.on);
         b.AddThemeStyleboxOverride("hover_pressed", k.onHover);
         b.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
+    }
+
+    // ================= red mark =================
+    const string MarkName = "MeowMark";
+    static Texture2D? s_markTex;
+
+    /// <summary>Shows or hides the game's red exclamation mark (as on its rare events button) over the top right corner
+    /// of a button or tile, also one that lays out its own children. Nothing happens for a control that is gone.
+    /// <paramref name="reused"/>: the game takes the control off the page and uses it again elsewhere, so the mark hides then.</summary>
+    public static void Mark(Control? target, bool on, bool reused = false)
+    {
+        if (target == null || !GodotObject.IsInstanceValid(target)) return;
+        var mark = target.GetNodeOrNull<Control>(MarkName);
+        if (mark == null)
+        {
+            if (!on) return;
+            // a container stretches its children, so the mark sits in a clear box that may be stretched
+            mark = new Control { Name = MarkName, MouseFilter = Control.MouseFilterEnum.Ignore };
+            mark.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+            s_markTex ??= LoadTexture("res://Assets/Icons/notification_64.png");
+            TextureRect icon = Icon(s_markTex, 16);
+            icon.SetAnchorsPreset(Control.LayoutPreset.TopRight);
+            icon.OffsetLeft = -12; icon.OffsetTop = -4; icon.OffsetRight = 4; icon.OffsetBottom = 12;
+            mark.AddChild(icon);
+            if (reused) { Control own = mark; own.TreeExiting += () => own.Visible = false; }
+            target.AddChild(mark);
+        }
+        mark.Visible = on;
     }
 
     // ================= lock badge =================

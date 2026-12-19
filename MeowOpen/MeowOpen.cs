@@ -28,7 +28,7 @@ public class MeowOpen : AutoItems<OpenSettings>, IMod
     protected override string Title => "Meow Open";
     protected override string Hint => "Opens chests and other openables.";
     protected override string SwitchLabel => "Auto open";
-    protected override Key WindowKey => Key.F8;
+    protected override Key WindowKey => Key.F10;
     protected override int Columns => 10;
 
     const int MaxShown = 5;   // rarest items listed in a notification

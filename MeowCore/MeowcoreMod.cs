@@ -49,7 +49,7 @@ public class MeowcoreMod : IMod
     // F2 opens and closes the menu (changeable in the loader's Mods menu, F1).
     void MenuKey() => MeowcoreApi.AddKey(_ctx, "Meow Core", ToggleMenu, Key.F2);
 
-    void Upkeep() => _upkeep = true;
+    internal void Upkeep() => _upkeep = true;
 
     internal void Log(string message) => _ctx.Log(message);
 
@@ -76,6 +76,7 @@ public class MeowcoreMod : IMod
             EnsureButton();
             KeepEntry();
             AlignEntry();
+            Ui.Mark(_button, MeowcoreApi.AnyAlert);
             EventFilter.Tick(_game);
         }
     }
@@ -118,6 +119,13 @@ public class MeowcoreMod : IMod
         if (MeowcoreApi.Features.Count == 0)
             body.AddChild(Ui.Dim("No Meow Core mods are installed."));
 
+        // one column of cards, two from 8 mods on; each card as wide as the longest description on one line
+        var grid = new GridContainer { Columns = MeowcoreApi.Features.Count >= 8 ? 2 : 1 };
+        grid.AddThemeConstantOverride("h_separation", 10);
+        grid.AddThemeConstantOverride("v_separation", 10);
+        body.AddChild(grid);
+        int hintWidth = MeowcoreApi.Features.Select(f => Ui.HintWidth(f.Hint)).DefaultIfEmpty(0).Max();
+
         foreach (MeowcoreApi.Feature f in MeowcoreApi.Features)
         {
             var col = new VBoxContainer();
@@ -139,14 +147,15 @@ public class MeowcoreMod : IMod
             open.CustomMinimumSize = new Vector2(0, 56);
             open.AddThemeConstantOverride("icon_max_width", 36);
             open.Ready += () => PadLeft(open, 8);   // icon and text a little in from the button's left edge
+            Ui.Mark(open, MeowcoreApi.HasAlert(f.Id));
             col.AddChild(open);
-            col.AddChild(Ui.Hint(f.Hint, 470));
+            col.AddChild(Ui.Hint(f.Hint, hintWidth));
             string? status = SafeStatus(f);
             if (!string.IsNullOrEmpty(status)) col.AddChild(Ui.Dim(status));
 
-            var card = new PanelContainer { ThemeTypeVariation = "Card" };
+            var card = new PanelContainer { ThemeTypeVariation = "Card", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
             card.AddChild(Ui.Indent(col, 10, 4, 4, 4));   // entries sit a little in from the card's left edge
-            body.AddChild(card);
+            grid.AddChild(card);
         }
     }
 
