@@ -17,6 +17,7 @@ using GamesByMalcs.Melvor2.Entities.Combat;                // CombatEntity
 using GamesByMalcs.Melvor2.Entities.Fishing;               // FishingEntity
 using GamesByMalcs.Melvor2.Entities.Mining;                // MiningActionComponent
 using GamesByMalcs.Melvor2.Entities.Thieving;              // ThievingEntity
+using GamesByMalcs.Melvor2.GameMenus.Pages;              // PageNavigationOption
 using Godot;
 using MelvorModLoader;
 using Meowcore;
@@ -76,6 +77,7 @@ public partial class MeowRemind : IMod
     Settings _settings = new();
     Game? _game;
     List<Skill> _skills = new();
+    Dictionary<Item, int>? _itemOrder;   // worked out once per character
     volatile HashSet<Item> _watched = new();   // every item on a page (replaced, never changed: the game's offline thread reads it)
     readonly List<Action> _unhook = new();
 
@@ -238,6 +240,7 @@ public partial class MeowRemind : IMod
         ForgetPages();
         MeowcoreApi.SetAlert(Id, false);
         _skills = new();
+        _itemOrder = null;
         _agility = null;
         _cooking = null;
         _usedIn.Clear();
@@ -641,7 +644,7 @@ public partial class MeowRemind : IMod
         body.AddChild(actions);
         actions.AddChild(Ui.Btn("Select all", () => SetAll(true)));
         actions.AddChild(Ui.Btn("Clear", () => SetAll(false)));
-        body.AddChild(Ui.Hint("Notifies you when an item would be useful right now but you aren't using it, or when you run out of it. Does not swap for you, only sends notifications."));
+        body.AddChild(Ui.Hint("Notifies you when an item would be useful right now but you aren't using it, or when you run out of it. Does not swap for you, only sends notifications. Items you've hidden in the game aren't shown."));
     }
 
     static HBoxContainer Row(VBoxContainer body)
@@ -656,7 +659,7 @@ public partial class MeowRemind : IMod
     void FillPages()
     {
         if (_skillGrid == null || _pageName == null) return;
-        _pages = _skills.Select(s => new Page(s.Id, s.Name, s)).ToList();
+        _pages = InSidebarOrder(_skills).Select(s => new Page(s.Id, s.Name, s)).ToList();
         if (_pages.All(p => p.Id != _pageId))
         {
             Skill? doing = _skills.FirstOrDefault(s => s.Actions.Any(a => a.IsStarted));
@@ -683,6 +686,31 @@ public partial class MeowRemind : IMod
         _pageName.Text = ShownPage()?.Name ?? "";
     }
 
+    // Combat first (it isn't in the sidebar), then as in the game's sidebar, also when you've moved skills around in it.
+    List<Skill> InSidebarOrder(List<Skill> skills)
+    {
+        var place = new Dictionary<string, int>();
+        Try("read the sidebar", () =>
+        {
+            foreach (PageNavigationOption option in _game!.Layout.Sidebar.Options)
+                if (option.Entity is { } entity) place.TryAdd(entity.Id, place.Count);
+        });
+        return skills.OrderBy(s => s.Loadouts == null).ThenBy(s => place.GetValueOrDefault(s.Id, int.MaxValue)).ToList();
+    }
+
+    // The order of the game's item log, which is also the bank's default sort.
+    Dictionary<Item, int> ItemOrder()
+    {
+        if (_itemOrder != null) return _itemOrder;
+        var order = new Dictionary<Item, int>(ReferenceEqualityComparer.Instance);
+        Try("read the item order", () =>
+        {
+            if (GameBank.Entity?.Inventory.ItemCompletion is not { } log) return;
+            foreach (Item item in log.ItemDisplayOrder) order.TryAdd(item, order.Count);
+        });
+        return _itemOrder = order;
+    }
+
     // Marked like the game's pages.
     bool PageMissing(Page page) => page.Skill.Groups.Any(g => IsMissing(page.Skill, g));
 
@@ -707,7 +735,8 @@ public partial class MeowRemind : IMod
         foreach (var (kind, icon) in Kinds)
         {
             var shown = page.Skill.Groups.Where(g => g.Kind == kind)
-                .SelectMany(g => g.Items.Where(i => !g.IsHidden(i) && (GameBank.IsFound(i) || GameBank.Quantity(i) > 0 || g.InUse(i))).Select(i => (group: g, item: i))).ToList();
+                .SelectMany(g => g.Items.Where(i => !g.IsHidden(i) && (GameBank.IsFound(i) || GameBank.Quantity(i) > 0 || g.InUse(i))).Select(i => (group: g, item: i)))
+                .OrderBy(x => ItemOrder().GetValueOrDefault(x.item, int.MaxValue)).ToList();
             if (shown.Count == 0) continue;
             // potions and consumables: the section's first item as its icon
             VBoxContainer box = Ui.Section(_list, (kind == Food ? null : shown[0].item.Icon) ?? Ui.LoadTexture(icon), kind);

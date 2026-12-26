@@ -62,7 +62,7 @@ public partial class MeowFarm : IMod
         public List<string> CompostDisabled { get; set; } = new();   // composts never picked
         public int CompostDefaults { get; set; } = 0;                // which compost defaults have been applied
         public int SeedDefaults { get; set; } = 0;                   // which seed defaults have been applied
-        public Dictionary<string, bool> Switches { get; set; } = new();   // the automation buttons, by name (none: not set yet)
+        public Dictionary<string, bool> Switches { get; set; } = new();   // the automation buttons, by name (all on to start with)
     }
 
     const string PriorityCustom = "custom";
@@ -350,6 +350,7 @@ public partial class MeowFarm : IMod
         _needed = new HashSet<Item>();
         _wineWarned = false;
         _noSeedsWarned.Clear();
+        _noFlower.Clear();
         _offlineWine = default;
     }
 
@@ -494,6 +495,7 @@ public partial class MeowFarm : IMod
         if (!_settings.Farming.TryGetValue(id, out CategorySettings? s))
         {
             s = new CategorySettings();
+            foreach (Automation a in Automations.Where(a => a.Applies(cat.Data))) s.Switches[a.Name] = true;   // all four buttons on
             _settings.Farming[id] = s;
         }
         var known = new HashSet<string>(s.Order);
@@ -501,19 +503,37 @@ public partial class MeowFarm : IMod
         s.Order.RemoveAll(r => !all.Contains(r));   // seeds the game no longer has
         foreach (FarmingRecipe r in DefaultOrder(cat)) if (!known.Contains(r.Id)) s.Order.Add(r.Id);
 
-        if (s.SeedDefaults < 1)   // seeds on to start with, fewest crops first (not flowers)
+        bool bins = Ids.Local(id) == "CompostBins";
+        if (s.SeedDefaults < 1)   // seeds on to start with, fewest crops first (flowers and Compost Bins: custom order)
         {
-            s.Enabled = !IsFlowers(cat);
-            if (!IsFlowers(cat)) s.Priority = PriorityLowest;
+            s.Enabled = true;
+            if (!IsFlowers(cat) && !bins) s.Priority = PriorityLowest;
         }
-        s.SeedDefaults = 1;
+        else if (s.SeedDefaults < 2 && bins && s.Priority == PriorityLowest && s.Order.SequenceEqual(CoalmpostAt(cat, 2).Select(r => r.Id)))
+        {
+            s.Priority = PriorityCustom;   // still as it used to start out (Coalmpost third): the new start
+            s.Order = DefaultOrder(cat).Select(r => r.Id).ToList();
+        }
+        if (s.SeedDefaults is >= 1 and < 4 && IsFlowers(cat) && StartedFlowers(cat, s))
+        {
+            s.Enabled = true;   // still as it used to start out: the new start
+            s.Order = DefaultOrder(cat).Select(r => r.Id).ToList();
+            s.Disabled.Clear();
+        }
+        s.SeedDefaults = 4;
 
-        List<string> composts = DefaultCompostOrder().Select(i => i.Id).ToList();
+        List<string> composts = DefaultCompostOrder(id).Select(i => i.Id).ToList();
+        List<string> compostsOff = composts.Where(c => !StartsOn(id, c)).ToList();
         if (s.CompostDefaults < 2)
         {
-            // best first, and only Fertiliser on to start with
             s.CompostOrder = composts.ToList();
-            s.CompostDisabled = composts.Where(c => Ids.Local(c) != "Fertiliser").ToList();
+            s.CompostDisabled = compostsOff;
+        }
+        else if (s.CompostDefaults < 6)   // the order and what's on: each changed only if still as it used to start out
+        {
+            if (s.CompostOrder.SequenceEqual(CompostsBy(CoalmpostLast).Select(i => i.Id))
+                || s.CompostOrder.SequenceEqual(CompostsBy(CoalmpostSecond).Select(i => i.Id))) s.CompostOrder = composts.ToList();
+            if (s.CompostDisabled.ToHashSet().SetEquals(composts.Where(c => Ids.Local(c) != "Fertiliser"))) s.CompostDisabled = compostsOff;
         }
         if (s.CompostDefaults < 3) s.CompostEnabled = true;   // compost picking on to start with
         s.CompostDefaults = CompostDefaultsVersion;
@@ -525,14 +545,36 @@ public partial class MeowFarm : IMod
     }
 
     // The game lists a plot type's seeds lowest level first; the default priority is highest level first.
-    // Compost Bins: Coalmpost third.
-    static IEnumerable<FarmingRecipe> DefaultOrder(ActiveFarmingCategory cat)
+    // Compost Bins: Coalmpost second. Flowers: by what they give (crops, Wine, XP, compost, disease, pests).
+    static readonly string[] FlowerOrder = { "Nasturtium", "Chamomile", "Marigold", "WhiteLily", "Sunflower", "Rosemary" };
+
+    static List<FarmingRecipe> DefaultOrder(ActiveFarmingCategory cat) => IsFlowers(cat)
+        ? Enumerable.Reverse(cat.Recipes).OrderBy(r => FlowerRank(r.Id)).ToList()
+        : CoalmpostAt(cat, 1);
+
+    // Flower settings nobody changed: an order a version started with, and nothing off but maybe Rosemary.
+    static bool StartedFlowers(ActiveFarmingCategory cat, CategorySettings s)
+    {
+        string[] earlier = { "Marigold", "Nasturtium", "Sunflower", "WhiteLily", "Chamomile", "Rosemary" };
+        return s.Disabled.All(id => Ids.Local(id) == "Rosemary")
+            && (s.Order.SequenceEqual(Enumerable.Reverse(cat.Recipes).Select(r => r.Id))
+                || s.Order.Select(Ids.Local).SequenceEqual(earlier));
+    }
+
+    // Listed ones in that order, then any new flower.
+    static int FlowerRank(string id)
+    {
+        int rank = Array.IndexOf(FlowerOrder, Ids.Local(id));
+        return rank < 0 ? int.MaxValue : rank;
+    }
+
+    static List<FarmingRecipe> CoalmpostAt(ActiveFarmingCategory cat, int place)
     {
         List<FarmingRecipe> list = Enumerable.Reverse(cat.Recipes).ToList();
         if (Ids.Local(cat.Data.Id) == "CompostBins" && list.FirstOrDefault(r => Ids.Local(r.Id) == "Coalmpost") is { } coal)
         {
             list.Remove(coal);
-            list.Insert(Math.Min(2, list.Count), coal);
+            list.Insert(Math.Min(place, list.Count), coal);
         }
         return list;
     }
@@ -544,20 +586,39 @@ public partial class MeowFarm : IMod
     // The game's compost items, in the order its compost menu shows them.
     IReadOnlyList<Item> CompostItems() => _farming?.Passive.CompostItems ?? (IReadOnlyList<Item>)Array.Empty<Item>();
 
-    // Best compost first, by how much extra crop it gives (the game's data: Ultra Compost +60%, Super Compost +45%,
-    // Compost +40%, Fertiliser +30%), then Coalmpost (+50% crop and XP, but grows 50% slower).
-    // Composts not listed here go last.
-    const int CompostDefaultsVersion = 3;
-    static readonly string[] BestCompostFirst = { "UltraCompost", "SuperCompost", "Compost", "Fertiliser", "Coalmpost" };
+    // Best compost first, by how much extra crop it gives (the game's data: Ultra Compost +60%, Coalmpost +50% and +50%
+    // XP but grows 50% slower, Super Compost +45%, Compost +40%, Fertiliser +30%). Trees: Coalmpost first.
+    // Allotments and Mill Farm: Coalmpost last. Composts not listed here go last.
+    const int CompostDefaultsVersion = 6;
+    static readonly string[] CoalmpostSecond = { "UltraCompost", "Coalmpost", "SuperCompost", "Compost", "Fertiliser" };
+    static readonly string[] CoalmpostLast = { "UltraCompost", "SuperCompost", "Compost", "Fertiliser", "Coalmpost" };
+    static readonly string[] TreeCompostOrder = { "Coalmpost", "UltraCompost", "SuperCompost", "Compost", "Fertiliser" };
 
-    IEnumerable<Item> DefaultCompostOrder() => CompostItems()
-        .OrderBy(i => { int r = Array.IndexOf(BestCompostFirst, Ids.Local(i.Id)); return r < 0 ? int.MaxValue : r; });
+    IEnumerable<Item> DefaultCompostOrder(string category) => CompostsBy(Ids.Local(category) switch
+    {
+        "Trees" => TreeCompostOrder,
+        "Allotments" or "MillFarm" => CoalmpostLast,
+        _ => CoalmpostSecond,
+    });
+
+    IEnumerable<Item> CompostsBy(string[] order) => CompostItems()
+        .OrderBy(i => { int r = Array.IndexOf(order, Ids.Local(i.Id)); return r < 0 ? int.MaxValue : r; });
+
+    // Fertiliser everywhere, and for Herbs all of them, Trees Coalmpost, Orchard Super Compost and Compost (from corn and onions).
+    static bool StartsOn(string category, string compost) => Ids.Local(compost) == "Fertiliser" || Ids.Local(category) switch
+    {
+        "Herbs" => true,
+        "Trees" => Ids.Local(compost) == "Coalmpost",
+        "Orchard" => Ids.Local(compost) is "SuperCompost" or "Compost",
+        _ => false,
+    };
 
     // For each plot of an enabled plot type, point the plot's seed at the best seed you can plant right now.
     // Only the seed choice changes (the plot's seed menu); planting is left to the game's auto plant.
     void PickSeeds(FarmingPassiveComponent farm)
     {
         _mastery = null;   // worked out again (once) for this pass
+        _mix = null;
         foreach (ActiveFarmingCategory cat in _categories)
         {
             if (!_settings.Farming.TryGetValue(cat.Data.Id, out CategorySettings? s)) continue;
@@ -572,7 +633,8 @@ public partial class MeowFarm : IMod
                 try
                 {
                     // the seed only on a plot with Auto Plant on, the compost only with Auto Compost on
-                    if (s.Enabled && plot.AutoPlant) { plots++; if (!PickSeed(farm, plot, ordered)) seedless++; }
+                    if (IsFlowers(cat)) PickFlower(farm, cat, plot, s, ordered);
+                    else if (s.Enabled && plot.AutoPlant) { plots++; if (!PickSeed(farm, plot, ordered)) seedless++; }
                     if (composts && plot.AutoCompost) PickCompost(farm, plot, compostOrder);
                 }
                 catch (Exception ex) { _ctx.Log($"Could not pick for {plot.Plot.Id}: {ex.Message}"); }
@@ -581,6 +643,169 @@ public partial class MeowFarm : IMod
             bool someOff = s.Disabled.Any(id => cat.Recipes.Any(r => r.Id == id));
             NoSeedsNotice(cat, s.Enabled && someOff && plots > 0 && seedless == plots);
         }
+    }
+
+    // ---------- flowers ----------
+    // Flower plots where no flower is worth planting now: Auto Plant is held off there (ApplySwitches).
+    readonly HashSet<string> _noFlower = new();
+
+    // The first flower in the list whose bonus does something. None: nothing is planted on this plot.
+    void PickFlower(FarmingPassiveComponent farm, ActiveFarmingCategory cat, ActiveFarmingPlot plot, CategorySettings s,
+        List<FarmingRecipe> ordered)
+    {
+        string id = plot.Plot.Id;
+        bool button = s.Enabled && s.Switches.TryGetValue(Automations[0].Name, out bool on) && on;
+        bool held = _noFlower.Contains(id);
+        if (!s.Enabled || (!plot.AutoPlant && !(held && button)))
+        {
+            if (_noFlower.Remove(id)) ApplySwitches(cat, plot);
+            return;
+        }
+        List<FarmingRecipe> useful = FlowersFor(farm, cat, plot, ordered);
+        PickSeed(farm, plot, useful);
+        // also when a useful one can't be afforded and the plot still has a useless one selected
+        bool none = button && !(plot.SelectedRecipe?.Recipe is { } selected && useful.Contains(selected));
+        if (none ? _noFlower.Add(id) : _noFlower.Remove(id)) ApplySwitches(cat, plot);
+    }
+
+    // Nasturtium (more crops), Sunflower (disease) and Rosemary (pests) all change how much you harvest, so they are
+    // picked together: the mix that gives the most across your planted crops. It takes the place in your list of the
+    // first of the three. Marigold (Farming XP) is left out at the level cap; the others always help.
+    static readonly string[] CropFlowers = { "Nasturtium", "Sunflower", "Rosemary" };
+
+    static bool IsCropFlower(FarmingRecipe r) => CropFlowers.Contains(Ids.Local(r.Id));
+
+    List<FarmingRecipe> FlowersFor(FarmingPassiveComponent farm, ActiveFarmingCategory cat, ActiveFarmingPlot plot,
+        List<FarmingRecipe> ordered)
+    {
+        bool capped = _farming?.Experience.IsAtLevelCap == true;
+        List<FarmingRecipe> list = ordered.Where(r => !IsCropFlower(r) && !(capped && Ids.Local(r.Id) == "Marigold")).ToList();
+        int at = ordered.FindIndex(IsCropFlower);
+        if (at < 0) return list;
+        _mix ??= FlowerMix(farm, cat, ordered);
+        if (_mix.TryGetValue(plot.Plot.Id, out FarmingRecipe? best) && best != null)
+            list.Insert(Math.Min(list.Count, ordered.Take(at).Count(list.Contains)), best);
+        return list;
+    }
+
+    Dictionary<string, FarmingRecipe?>? _mix;   // the crop flower for each flower plot, worked out once per pass
+
+    const double FlowerCrops = 0.15, FlowerProtection = 20;   // what a grown one gives (the game's data)
+
+    // Tries every split of the flower plots being picked between the three (or none) against every planted crop:
+    // yield = (1 + your crop bonus) × (1 - (disease and pest shortfall) / 100), as the game works out a harvest.
+    // Pest protection your toolbelt could still give (a scarecrow left in the bank) counts as covered.
+    Dictionary<string, FarmingRecipe?> FlowerMix(FarmingPassiveComponent farm, ActiveFarmingCategory flowers, List<FarmingRecipe> ordered)
+    {
+        var result = new Dictionary<string, FarmingRecipe?>();
+        bool button = Category(flowers).Switches.TryGetValue(Automations[0].Name, out bool on) && on;
+        var free = flowers.Plots.Where(p => p.IsPurchased && !_settings.IgnoredPlots.Contains(p.Plot.Id)
+            && (p.AutoPlant || (button && _noFlower.Contains(p.Plot.Id)))).ToList();
+        if (free.Count == 0) return result;
+
+        var recipes = CropFlowers.Select(name => ordered.FirstOrDefault(r => Ids.Local(r.Id) == name
+            && free.Any(p => p.PlantedRecipe?.Recipe == r || CanPlant(farm, p, r)))).ToArray();
+        int[] kept = new int[3];   // flowers on plots not being picked
+        foreach (ActiveFarmingPlot p in flowers.Plots)
+        {
+            int i = p.PlantedRecipe?.Recipe is { } planted ? Array.IndexOf(CropFlowers, Ids.Local(planted.Id)) : -1;
+            if (i < 0) continue;
+            if (!free.Contains(p)) kept[i]++;
+        }
+
+        // pest and disease protection from the Utility slots counts in full: what Automatic puts in them, or, with your
+        // own order, the best you have (so a scarecrow left in the bank isn't made up for with a flower)
+        bool auto = _settings.Toolbelt.UtilityEnabled && _settings.Toolbelt.UtilityPriority == "auto";
+        List<Item> owned = Toolbelt.OwnedUtility(switchedOn: auto);
+        if (!auto) owned.RemoveAll(IsPoisonPod);
+        List<(double bonus, double disease, double pests)> crops = CropShortfalls();
+        List<Item> utility = ChooseUtility(owned, Toolbelt.UtilitySlots, crops);
+        double coverDisease = utility.Sum(Disease), coverPests = utility.Sum(Pests);
+        crops = crops.Select(c => (c.bonus, c.disease - coverDisease, c.pests - coverPests)).ToList();
+
+        // the most crops; level: Nasturtium, then nothing (a Sunflower or Rosemary that adds nothing isn't planted)
+        (double score, int penalty, int[] count) top = (-1, int.MaxValue, new int[3]);
+        for (int n = 0; n <= (recipes[0] == null ? 0 : free.Count); n++)
+            for (int d = 0; d <= (recipes[1] == null ? 0 : free.Count - n); d++)
+                for (int r = 0; r <= (recipes[2] == null ? 0 : free.Count - n - d); r++)
+                {
+                    double score = crops.Sum(c => (1 + c.bonus + FlowerCrops * (kept[0] + n))
+                        * Math.Max(0, 1 - (Math.Max(0, c.disease - FlowerProtection * (kept[1] + d))
+                            + Math.Max(0, c.pests - FlowerProtection * (kept[2] + r))) / 100));
+                    int penalty = (free.Count - n - d - r) + 2 * (d + r);
+                    if (score > top.score + 1e-9 || (score > top.score - 1e-9 && penalty < top.penalty))
+                        top = (score, penalty, new[] { n, d, r });
+                }
+
+        // plots already on one of the chosen flowers keep it
+        var left = top.count;
+        foreach (ActiveFarmingPlot p in free)
+        {
+            FarmingRecipe? now = p.PlantedRecipe?.Recipe ?? p.SelectedRecipe?.Recipe;
+            int i = now == null ? -1 : Array.IndexOf(recipes, now);
+            if (i >= 0 && left[i] > 0) { left[i]--; result[p.Plot.Id] = now; }
+        }
+        foreach (ActiveFarmingPlot p in free.Where(p => !result.ContainsKey(p.Plot.Id)))
+        {
+            int i = Array.FindIndex(left, c => c > 0);
+            if (i >= 0) left[i]--;
+            result[p.Plot.Id] = i >= 0 ? recipes[i] : null;
+        }
+        return result;
+    }
+
+    static double Disease(Item i) => ToolbeltLists.Bonus(i, "FlatDiseaseProtection");
+    static double Pests(Item i) => ToolbeltLists.Bonus(i, "FlatPestProtection");
+
+    // Every planted crop (or the one about to be auto planted): your crop bonus and how short it is of disease and pest
+    // protection, with nothing from flowers or the Utility slots.
+    List<(double bonus, double disease, double pests)> CropShortfalls()
+    {
+        var grown = new int[3];   // grown flowers are already in the crops' stats
+        foreach (ActiveFarmingPlot p in _categories.Where(IsFlowers).SelectMany(c => c.Plots))
+        {
+            int i = p.PlantedRecipe?.Recipe is { } planted ? Array.IndexOf(CropFlowers, Ids.Local(planted.Id)) : -1;
+            if (i >= 0 && p.State?.GetType().Name == "ProvidingBonusesState") grown[i]++;   // a private type
+        }
+        List<Item> worn = Toolbelt.EquippedUtility.ToList();
+        double disease = FlowerProtection * grown[1] + worn.Sum(Disease), pests = FlowerProtection * grown[2] + worn.Sum(Pests);
+        var crops = new List<(double, double, double)>();
+        foreach (ActiveFarmingCategory cat in _categories.Where(c => !IsFlowers(c)))
+            foreach (ActiveFarmingPlot p in cat.Plots)
+            {
+                FarmingRecipe? crop = p.PlantedRecipe?.Recipe ?? (p.AutoPlant ? p.SelectedRecipe?.Recipe : null);
+                if (!p.IsPurchased || crop == null) continue;
+                FarmingActionStats stats = p.CreateStats(crop);
+                try
+                {
+                    crops.Add((stats.PercentProductQuantity.Total.Value - FlowerCrops * grown[0],
+                        stats.DiseaseValue.Value - stats.DiseaseProtection.Value + disease,
+                        stats.PestValue.Value - stats.PestProtection.Value + pests));
+                }
+                finally { stats.Destroy(); }
+            }
+        return crops;
+    }
+
+    // The Utility list's Automatic: the items that give the most harvest across your crops. Level: more seeds saved,
+    // then less protection (the better scarecrows aren't used up for nothing).
+    List<Item> ChooseUtility(List<Item> items, int slots) => ChooseUtility(items, slots, CropShortfalls());
+
+    static List<Item> ChooseUtility(List<Item> items, int slots, List<(double bonus, double disease, double pests)> crops)
+    {
+        var sets = new List<List<Item>> { new() };
+        foreach (Item item in items)
+            sets.AddRange(sets.Where(s => s.Count < slots).Select(s => s.Append(item).ToList()).ToList());
+        return sets
+            .OrderByDescending(s =>
+            {
+                double disease = s.Sum(Disease), pests = s.Sum(Pests);
+                return Math.Round(crops.Sum(c => (1 + c.bonus)
+                    * Math.Max(0, 1 - (Math.Max(0, c.disease - disease) + Math.Max(0, c.pests - pests)) / 100)), 6);
+            })
+            .ThenByDescending(s => s.Sum(i => ToolbeltLists.Bonus(i, "PreservationChance")))
+            .ThenBy(s => s.Sum(i => Math.Abs(Disease(i)) + Math.Abs(Pests(i))))
+            .First();
     }
 
     // A Recent Events notice when none of a plot type's seeds can be planted and some are switched off:
@@ -865,11 +1090,20 @@ public partial class MeowFarm : IMod
         UpdateDim();
     }
 
-    // A plot type's priority choices. Flowers: custom order only.
+    static readonly Dictionary<string, string> SortHelp = new()
+    {
+        [PriorityCustom] = "Custom order: plots get the first seed you can plant.",
+        [PriorityXp] = "XP / hour: the most Farming XP per hour, with your bonuses.",
+        [PriorityGp] = "GP / hour: the most gold per hour from the raw, unprocessed crop.",
+        [PriorityLowest] = "Fewest crops in bank: plots get the seed whose crop (what you harvest, not the seed) you have the fewest of, counting the grain mill's stored goods too.",
+        [PriorityMastery] = "Mastery tasks: easiest unfinished Mastery Guild task first, then the one closest to done.",
+    };
+
+    // A plot type's priority choices. Flowers: one, "Automatic" (the icons' order, with FlowerMix).
     // Others: custom order, fewest crops in bank, and Mastery tasks where a Mastery Guild task wants one of its crops.
     List<(string id, string label)> Sorts(ActiveFarmingCategory cat, CategorySettings s)
     {
-        if (IsFlowers(cat)) return Priorities.Where(p => p.id == PriorityCustom).ToList();
+        if (IsFlowers(cat)) return new() { (PriorityCustom, "Automatic") };
         var tasks = MasteryTasks();
         bool hasTasks = cat.Recipes.Any(tasks.ContainsKey), rates = HasRates(cat);
         return Priorities.Where(p => (p.id != PriorityMastery || hasTasks || s.Priority == PriorityMastery)
@@ -918,12 +1152,12 @@ public partial class MeowFarm : IMod
         BaseButton seeds = Ui.Check("Seeds", s.Enabled, v => { s.Enabled = v; SaveSettings(); });
         seeds.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
         seedRow.AddChild(seeds);
-        var priority = new OptionButton().Tip("Custom order: plots get the first seed you can plant.\nXP / hour: the most Farming XP per hour, with your bonuses.\nGP / hour: the most gold per hour from the raw, unprocessed crop.\nFewest crops in bank: plots get the seed whose crop (what you harvest, not the seed) you have the fewest of, counting the grain mill's stored goods too.\nMastery tasks: easiest unfinished Mastery Guild task first, then the one closest to done.");
         var sorts = Sorts(cat, s);
+        var priority = new OptionButton().Tip(string.Join("\n", sorts.Select(x => SortHelp[x.id])));   // only its choices
         foreach (var (_, label) in sorts) priority.AddItem(label);
         priority.Selected = Math.Max(0, sorts.FindIndex(p => p.id == s.Priority));
         priority.ItemSelected += i => { s.Priority = sorts[(int)i].id; SaveSettings(); };
-        if (sorts.Count == 1)   // flowers: custom order only, the dropdown's look without its arrow, and not clickable
+        if (sorts.Count == 1)   // flowers: "Automatic" only, the dropdown's look without its arrow, and not clickable
         {
             priority.AddThemeIconOverride("arrow", new ImageTexture());
             priority.MouseFilter = Control.MouseFilterEnum.Ignore;
@@ -931,7 +1165,7 @@ public partial class MeowFarm : IMod
             priority.Tip("");
         }
         seedRow.AddChild(priority);
-        seedRow.AddChild(ResetButton("Back to highest level first", () => s.Order = DefaultOrder(cat).Select(r => r.Id).ToList()));
+        seedRow.AddChild(ResetButton("Back to the default order", () => s.Order = DefaultOrder(cat).Select(r => r.Id).ToList()));
 
         var byId = cat.Recipes.ToDictionary(r => r.Id);
         box.AddChild(new PriorityIcons(s.Order, s.Disabled, id =>
@@ -948,7 +1182,7 @@ public partial class MeowFarm : IMod
             BaseButton compost = Ui.Check("Compost", s.CompostEnabled, v => { s.CompostEnabled = v; SaveSettings(); });
             compost.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
             compostRow.AddChild(compost);
-            compostRow.AddChild(ResetButton("Back to best first, only Fertiliser on", () => { bool on = s.CompostEnabled; s.CompostDefaults = 0; Category(cat); s.CompostEnabled = on; }));
+            compostRow.AddChild(ResetButton("Back to the defaults", () => { bool on = s.CompostEnabled; s.CompostDefaults = 0; Category(cat); s.CompostEnabled = on; }));
 
             var byItem = CompostItems().ToDictionary(i => i.Id);
             box.AddChild(new PriorityIcons(s.CompostOrder, s.CompostDisabled, id =>
@@ -981,7 +1215,7 @@ public partial class MeowFarm : IMod
             }
             box.AddChild(ignoreRow);
         }
-        if (IsFlowers(cat)) box.AddChild(Ui.Dim("Manual seed selection is recommended."));
+        if (IsFlowers(cat)) box.AddChild(Ui.Dim("Flowers that would do nothing aren't planted."));
         return panel;
     }
 
@@ -1137,7 +1371,8 @@ public partial class MeowFarm : IMod
     bool Switched(ActiveFarmingPlot p, Automation a) =>
         p.IsPurchased && !_settings.IgnoredPlots.Contains(p.Plot.Id) && (!Waters(a) || !Sprinkled(p));
 
-    // A button never clicked takes over what the plots already agree on (mixed plots: left alone until it is clicked).
+    // Settings from before the buttons started on: one never clicked takes over what the plots already agree on (no plots
+    // yet: on; mixed plots: left alone until it is clicked).
     void AdoptSwitches(ActiveFarmingCategory cat)
     {
         CategorySettings s = Category(cat);
@@ -1145,6 +1380,7 @@ public partial class MeowFarm : IMod
         foreach (Automation a in Automations.Where(a => a.Applies(cat.Data) && !s.Switches.ContainsKey(a.Name)))
         {
             var plots = cat.Plots.Where(p => Switched(p, a)).ToList();
+            if (cat.Plots.All(p => !p.IsPurchased)) { s.Switches[a.Name] = changed = true; continue; }
             if (plots.Count == 0 || (plots.Any(a.Get) && !plots.All(a.Get))) continue;
             s.Switches[a.Name] = plots.All(a.Get);
             changed = true;
@@ -1159,7 +1395,8 @@ public partial class MeowFarm : IMod
         foreach (Automation a in Automations.Where(a => a.Applies(cat.Data)))
         {
             if (!s.Switches.TryGetValue(a.Name, out bool on) || !Switched(plot, a)) continue;
-            if (on && ReferenceEquals(a, Automations[0]) && !HasSeeds(cat)) on = false;   // no seeds: the game's plant would fail
+            // no seeds (the game's plant would fail), or no flower worth planting: off, the button stays on
+            if (on && ReferenceEquals(a, Automations[0]) && (!HasSeeds(cat) || _noFlower.Contains(plot.Plot.Id))) on = false;
             if (a.Get(plot) == on) continue;
             try { a.Set(plot, on); }
             catch (Exception ex) { _ctx.Log($"{a.Name} for {cat.Data.Id} failed: {ex.Message}"); }
@@ -1235,10 +1472,13 @@ public partial class MeowFarm : IMod
     // A seed's tooltip: its name, how many of the crop you have, and whether it is unlocked yet.
     string SeedTooltip(FarmingRecipe r)
     {
+        static string InBank(Item item) { int n = GameBank.Quantity(item); return $"\n{n:N0} {ItemText.Name(item, n)} in bank"; }
         string text = r.DisplayName.Text;
+        // what it's planted with: seeds, or crops for Compost Bins
+        foreach (ItemQuantity seed in r.Ingredients?.Items ?? Enumerable.Empty<ItemQuantity>()) text += InBank(seed.Item);
         if (r.Product?.Item is { } product)
         {
-            text += $"\n{GameBank.Quantity(product):N0} in bank";
+            text += InBank(product);
             int stored = MillStored(product);
             if (stored > 0) text += $"\n{stored:N0} in the grain mill's stored goods";
         }

@@ -289,7 +289,7 @@ public partial class MeowRanch : IMod
     void SaveSettings()
     {
         _checkRepair = _checkPet = _checkTools = true;   // a switch or the % changed: act on it now, not at the next maintenance tick
-        _syncAutoBuy = _checkTreats = true;   // the Auto buy checkboxes and treats follow the settings (no purchase until an animal dies)
+        _syncAutoBuy = _checkTreats = true;   // the Auto buy checkboxes and treats follow the settings
         _page?.Refresh();                     // the page's switches show the settings
         if (_game != null) _store.Save(_game, _settings);
     }
@@ -333,7 +333,7 @@ public partial class MeowRanch : IMod
 
     void BuildWindow()
     {
-        IWin win = Ui.MakeWindow(Title, 0, SaveSettings);
+        IWin win = Ui.MakeWindow(Title, 0, () => { _checkBuy = true; SaveSettings(); });   // closed: fill empty spaces
         win.SetIcon(_icon);
         _win = win;
         VBoxContainer body = win.Body;

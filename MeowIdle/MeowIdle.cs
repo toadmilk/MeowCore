@@ -56,7 +56,9 @@ public partial class MeowIdle : IMod
         public Dictionary<string, Prefs> Skills { get; set; } = new();   // skill id -> its priority list
         public bool ShowNotifications { get; set; } = true;
         public bool UseBait { get; set; } = false;   // Hunting: the animal's Use bait checkbox, set this way at each start
-        public bool FishingBait { get; set; } = false;   // Fishing: pick a bait at each start (off: no bait)
+        public bool FishingBait { get; set; } = false;   // old "Use bait" checkbox: off turns every bait off once (BaitsMoved)
+        public List<string> BaitsOff { get; set; } = new();   // Fishing: bait item ids never picked (all off: no bait)
+        public bool BaitsMoved { get; set; } = false;
         public bool UseAuroras { get; set; } = true;     // the chosen skill's Aurora on (or paused when off)
         public bool UnlimitedOffline { get; set; } = false;   // no 24 hour limit on offline progress (MeowIdle.Offline.cs)
     }
@@ -315,7 +317,7 @@ public partial class MeowIdle : IMod
                         table.Items.Select(p => p.Item).ToList(),
                         () => r.Stats.Experience.XpToAdd.Value * Casts(),
                         // fish (with the best priority fish, if unlocked here) plus special items, per cast
-                        () => (FishGp(r, BestPriority(r)) + SpecialGp(r)) * Casts(),
+                        () => (FishGp(r, BestPriority(r)) + SpecialGp(r, BaitChange(fish, r))) * Casts(),
                         () => r.Recipe.Requirements?.AreMet != false,
                         () =>
                         {
@@ -492,10 +494,55 @@ public partial class MeowIdle : IMod
         catch { return 0; }
     }
 
-    // Gold per cast from special items (treasure and the like).
-    static double SpecialGp(ActiveFishingRecipe r)
+    // Gold per cast from special items (treasure and the like). extra: more "increased special item chance" than
+    // now (the game adds base chance x increased, as in FishingActionStats.ModifySpecialProductChances).
+    static double SpecialGp(ActiveFishingRecipe r, double extra = 0)
     {
-        try { return r.Stats.SpecialProductChances.Values.Select(n => n.Value).Sum(x => x.Chance * x.Quantity * Price(x.Item)); }
+        try
+        {
+            double gp = r.Stats.SpecialProductChances.Values.Select(n => n.Value).Sum(x => x.Chance * x.Quantity * Price(x.Item));
+            if (extra != 0) gp += r.Recipe.SpecialProducts.Sum(x => x.Chance * extra * x.Quantity * Price(x.Item));
+            return Math.Max(0, gp);
+        }
+        catch { return 0; }
+    }
+
+    // A bait's "increased special item chance" (Glowfin bait: 0.2).
+    static double SpecialBonus(Item? bait) =>
+        bait != null && bait.Capabilities.TryGet<FishingBaitCapability>(out FishingBaitCapability? cap) && cap?.Bonuses != null
+            ? cap.Bonuses.Component.Where(b => b.Stat?.Name == "IncreasedSpecialProductChance").Sum(b => b.Value) : 0;
+
+    // The bait this spot would get at its start (as PickBait chooses it), not the one selected now.
+    Item? BaitFor(FishingEntity fish, ActiveFishingRecipe r)
+    {
+        MoveBaits(fish);
+        static string Key(Item i) => new string(i.DisplayName.Singular.Where(char.IsLetter).ToArray()).ToLowerInvariant();
+        List<Item> owned = fish.BaitComponent.BaitItems.Where(i => GameBank.Quantity(i) > 0 && !_settings.BaitsOff.Contains(i.Id)).ToList();
+        Item? Find(string name) => owned.FirstOrDefault(i => Key(i).Contains(name));
+        if (Find("glowfin") is { } glowfin)
+        {
+            // counted with the Glowfin bait on: special items worth at least a quarter of the gold
+            double special = SpecialGp(r, SpecialBonus(glowfin) - SpecialBonus(fish.BaitComponent.SelectedBait));
+            double all = special + FishGp(r, BestPriority(r));
+            if (all > 0 && special / all >= 0.25) return glowfin;
+        }
+        return Find("giant") ?? Find("basic") ?? Find("mackerel");
+    }
+
+    // The "Use bait" checkbox became the bait icons: if it was off, every bait starts off.
+    void MoveBaits(FishingEntity fish)
+    {
+        if (_settings.BaitsMoved) return;
+        _settings.BaitsMoved = true;
+        if (!_settings.FishingBait)
+            _settings.BaitsOff = fish.BaitComponent.BaitItems.Where(i => i != null).Select(i => i.Id).ToList();
+        SaveSettings();
+    }
+
+    // How much the special item chance would change with that spot's own bait instead of the one selected now.
+    double BaitChange(FishingEntity fish, ActiveFishingRecipe r)
+    {
+        try { return SpecialBonus(BaitFor(fish, r)) - SpecialBonus(fish.BaitComponent.SelectedBait); }
         catch { return 0; }
     }
 
@@ -532,16 +579,7 @@ public partial class MeowIdle : IMod
         try
         {
             FishingBaitComponent baits = fish.BaitComponent;
-            Item? pick = null;
-            if (_settings.FishingBait)
-            {
-                static string Key(Item i) => new string(i.DisplayName.Singular.Where(char.IsLetter).ToArray()).ToLowerInvariant();
-                List<Item> owned = baits.BaitItems.Where(i => GameBank.Quantity(i) > 0).ToList();
-                Item? Find(string name) => owned.FirstOrDefault(i => Key(i).Contains(name));
-                double special = SpecialGp(r), all = special + FishGp(r, r.PriorityProduct);
-                if (all > 0 && special / all >= 0.25) pick = Find("glowfin");
-                pick ??= Find("giant") ?? Find("basic") ?? Find("mackerel");
-            }
+            Item? pick = BaitFor(fish, r);
             if (!ReferenceEquals(baits.SelectedBait, pick)) baits.SelectBait(pick!);
         }
         catch (Exception ex) { _ctx.Log($"Could not pick the bait: {ex.Message}"); }
@@ -602,12 +640,12 @@ public partial class MeowIdle : IMod
         return p;
     }
 
-    // Starting choices: Fishing by GP / hour, Woodcutting fewest in bank, Astrology least majors,
+    // Starting choices: Fishing by GP / hour, Woodcutting and Mining fewest in bank, Astrology least majors,
     // Hunting XP / hour, Mining custom order.
     static string DefaultPriority(Skill skill) => Ids.Local(skill.Id) switch
     {
         "Fishing" => PriorityGp,
-        "Woodcutting" => PriorityLowest,
+        "Woodcutting" or "Mining" => PriorityLowest,
         "Astrology" => PriorityMajors,
         "Hunting" => PriorityXp,
         _ => PriorityCustom,
@@ -1052,13 +1090,28 @@ public partial class MeowIdle : IMod
         var byId = skill.Activities.ToDictionary(a => a.Id);
         _list.AddChild(new PriorityIcons(p.Order, p.Disabled, id =>
             byId.TryGetValue(id, out Activity? a) && SafeShown(a) ? new PriorityIcons.Entry(id, a.Icon, Tooltip(a), Dim: !SafeUnlocked(a)) : null,
-            SaveSettings, columns: 10).Root);
+            SaveSettings, columns: TileColumns()).Root);
         if (Ids.Local(skill.Id) == "Hunting")
             _list.AddChild(Ui.Check("Use bait", _settings.UseBait, v => { _settings.UseBait = v; SaveSettings(); }));
         if (Ids.Local(skill.Id) == "Fishing")
-            _list.AddChild(Ui.Check("Use bait", _settings.FishingBait, v => { _settings.FishingBait = v; SaveSettings(); }));
+        {
+            // click a bait to turn it off (never picked; all off: no bait); faded: none in the bank
+            if (_entities.TryGetValue(skill.Id, out object? e) && e is FishingEntity fish)
+            {
+                MoveBaits(fish);
+                var baits = fish.BaitComponent.BaitItems.Where(i => i != null).ToDictionary(i => i.Id);
+                Control icons = new PriorityIcons(baits.Keys.ToList(), _settings.BaitsOff,
+                    id => baits.TryGetValue(id, out Item? i) ? new PriorityIcons.Entry(id, i.Icon, ItemText.Tooltip(i), Dim: GameBank.Quantity(i) <= 0) : null,
+                    SaveSettings, columns: TileColumns(), reorder: false).Root;
+                _list.AddChild(Ui.Text("Bait"));
+                _list.AddChild(icons);
+            }
+        }
         _win?.Fit();
     }
+
+    // as many tiles a row as Astrology has constellations, so that list fits on one line
+    int TileColumns() => _skills.FirstOrDefault(s => Ids.Local(s.Id) == "Astrology")?.Activities.Count is int n and > 0 ? n : 12;
 
     static string Tooltip(Activity a)
     {

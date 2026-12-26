@@ -83,7 +83,8 @@ public partial class MeowRemind
         if (id == "JointPadding") return HpAtRisk(0) && !HpAtRisk(ToolbeltLists.Bonus(item, "PercentDamageTaken"));
         if (id == "GlidingSol")   // only its Arenas bonus counts
             return _agility is { Action: { IsStarted: true, CurrentPath: { } path } } && path.Course.Course.Location is { } at && Ids.Local(at.Id) == "Arenas";
-        if (IsAgilityPotion(id)) return HpAtRisk(0);
+        // less damage: only while an obstacle could hit below auto eat; another try at a failed obstacle: while any can fail
+        if (IsAgilityPotion(id)) return HpAtRisk(0) || (ToolbeltLists.Bonus(item, "RepeatFailedObstacleChance") > 0 && CanFail());
         if (IsCheatSheet(item)) return EasesPath(item);
         if (IsCookingAid(item))
             return Creating(_cooking?.Action) is { Stats: CookingActionStats stats } recipe && stats.SuccessChance.Value < 1 && FitsRecipe(item, recipe.Recipe, cooking: true);
@@ -124,6 +125,10 @@ public partial class MeowRemind
         double safe = Chosen(food.SelectedFood?.Item) && food.Stats is { } stats ? Math.Round(stats.AutoEatThreshold.Value * action.Health.Max) : 0;
         return path.Obstacles.Any(o => !o.ShortcutCreated && o.Obstacle.Damage > 0 && o.GetSuccessChance() < 1 && MaxDamage(o, extra) > safe);
     }
+
+    // Whether an obstacle on your path can still be failed.
+    bool CanFail() =>
+        _agility is { Action: { IsStarted: true, CurrentPath: { } path } } && path.Obstacles.Any(o => o.GetSuccessChance() < 1);
 
     // Whether your path has an obstacle of the cheat sheet's technique that you can still fail (traps don't use techniques).
     bool EasesPath(Item item)

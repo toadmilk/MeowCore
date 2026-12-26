@@ -38,12 +38,15 @@ public sealed class ToolbeltLists
 
     /// <summary>A priority: the custom order (<paramref name="Stat"/> null), or one of the items' bonuses in the
     /// game's data (the stat's name), highest first; ties keep the custom order.</summary>
-    public sealed record Sort(string Id, string Label, string? Stat, bool Lower = false);   // Lower: the smallest value first (an interval)
+    public sealed record Sort(string Id, string Label, string? Stat, bool Lower = false,   // Lower: the smallest value first (an interval)
+        string? Help = null);   // its line in the dropdown's tooltip (null: said from the label)
 
     /// <summary>One list: its name, the toolbelt slot category it fills ("Potion" or "UtilityItem"), its priorities,
     /// how its default order ranks items (highest first), and which items start off or go last.</summary>
     public sealed record ListDef(string Name, string SlotCategory, Sort[] Sorts, Func<Item, double> DefaultRank,
-        Func<Item, bool>? StartsOff = null, Func<Item, bool>? GoesLast = null);
+        Func<Item, bool>? StartsOff = null, Func<Item, bool>? GoesLast = null,
+        // for the priority with the id "auto": picks what goes in, from the items you may use and the number of slots
+        Func<List<Item>, int, List<Item>>? Auto = null);
 
     readonly ListDef _potion, _utility;
     readonly Func<Game?> _game;
@@ -146,6 +149,32 @@ public sealed class ToolbeltLists
     public static double Bonus(Item item, string stat) =>
         Tool(item)?.Bonuses?.Component.Where(c => c.Stat?.Name == stat).Sum(c => c.Value) ?? 0;
 
+    // the skill's unlocked toolbelt slots of one category
+    List<IActiveToolbeltSlot> OpenSlots(string category)
+    {
+        var slots = new List<IActiveToolbeltSlot>();
+        if (_entity()?.Toolbelt is not { } belt) return slots;
+        foreach (ToolbeltSlot slot in Slots(category))
+            if (slot.UnlockRequirements?.AreMet != false && belt.TryGetActiveSlot(slot, out IActiveToolbeltSlot? active) && active != null)
+                slots.Add(active);
+        return slots;
+    }
+
+    /// <summary>How many Utility slots are unlocked.</summary>
+    public int UtilitySlots => OpenSlots(_utility.SlotCategory).Count;
+
+    /// <summary>What is in the Utility slots now.</summary>
+    public IEnumerable<Item> EquippedUtility => OpenSlots(_utility.SlotCategory).Select(s => s.Equipped?.Item).OfType<Item>();
+
+    /// <summary>The Utility items you have (equipped or in the bank) and may use.</summary>
+    /// <param name="switchedOn">Only the ones switched on in the list.</param>
+    public List<Item> OwnedUtility(bool switchedOn)
+    {
+        if (_entity()?.Toolbelt is not { } belt) return new();
+        return Utilities.Where(i => (!switchedOn || !S.UtilityDisabled.Contains(i.Id)) && Tool(i)?.Requirements?.AreMet != false
+            && (GameBank.Quantity(i) > 0 || belt.GetEquippedQuantity(i) > 0)).ToList();
+    }
+
     static List<Item> Ordered(List<string> order, List<string> disabled, string priority, List<Item> items, Sort[] sorts)
     {
         var byId = items.ToDictionary(i => i.Id);
@@ -194,7 +223,9 @@ public sealed class ToolbeltLists
         try
         {
             if (S.PotionsEnabled) Fill(_potion.SlotCategory, Ordered(S.PotionOrder, S.PotionDisabled, S.PotionPriority, Potions, _potion.Sorts));
-            if (S.UtilityEnabled) Fill(_utility.SlotCategory, Ordered(S.UtilityOrder, S.UtilityDisabled, S.UtilityPriority, Utilities, _utility.Sorts));
+            if (S.UtilityEnabled) Fill(_utility.SlotCategory, S.UtilityPriority == "auto" && _utility.Auto is { } auto
+                ? auto(OwnedUtility(switchedOn: true), UtilitySlots)   // anything it leaves out is unequipped
+                : Ordered(S.UtilityOrder, S.UtilityDisabled, S.UtilityPriority, Utilities, _utility.Sorts));
         }
         catch (Exception ex) { _log($"Could not fill the toolbelt: {ex.Message}"); }
     }
@@ -207,10 +238,7 @@ public sealed class ToolbeltLists
     {
         if (_entity() is not { } entity) return;
         ToolbeltComponent belt = entity.Toolbelt;
-        var slots = new List<IActiveToolbeltSlot>();
-        foreach (ToolbeltSlot slot in Slots(category))
-            if (slot.UnlockRequirements?.AreMet != false && belt.TryGetActiveSlot(slot, out IActiveToolbeltSlot? active) && active != null)
-                slots.Add(active);
+        List<IActiveToolbeltSlot> slots = OpenSlots(category);
         if (slots.Count == 0) return;
 
         List<Item> want = ordered
@@ -326,6 +354,9 @@ public sealed class ToolbeltLists
         return panel;
     }
 
+    static string Help(Sort s) => s.Help ?? (s.Stat == null ? $"{s.Label}: the first item you have, in the icons' order."
+        : s.Lower ? $"{s.Label}: the item with the shortest interval." : $"{s.Label}: the item with the most of that bonus.");
+
     // The icon of a list's first item (in your order).
     static Texture2D? First(List<Item> items, List<string> order) =>
         (items.FirstOrDefault(i => i.Id == order.FirstOrDefault()) ?? items.FirstOrDefault())?.Icon;
@@ -349,7 +380,7 @@ public sealed class ToolbeltLists
         head.AddChild(PriorityRow.Make(def.Name, on, setOn,
             def.Sorts.Select(p => p.Label).ToList(), Array.FindIndex(def.Sorts, p => p.Id == priority),
             i => setPriority(def.Sorts[i].Id), reset, saved, redraw,
-            "Custom order: the first item you have, in the icons' order.\nOther choices: the item with the most of that bonus.",
+            string.Join("\n", def.Sorts.Select(Help)),
             checkWidth: 100));   // Potions and Utility line up
 
         var byId = items.ToDictionary(i => i.Id);

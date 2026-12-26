@@ -41,11 +41,14 @@ public partial class MeowRanch
         public List<string> Disabled { get; set; } = new();   // animals never bought here
     }
 
-    const string SortsTooltip = "Custom order: the first animal you can buy, in the icons' order.\n"
-        + "XP / hour: the most Ranching XP.\n"
-        + "Fewest in bank: the animal whose products (not Fertiliser) you have the fewest of.\n"
-        + "Fertiliser: the most Fertiliser.\n"
-        + "Mastery tasks: easiest unfinished Mastery Guild task first, then the one closest to done.";
+    static readonly Dictionary<string, string> SortHelp = new()
+    {
+        ["custom"] = "Custom order: the first animal you can buy, in the icons' order.",
+        ["xp"] = "XP / hour: the most Ranching XP.",
+        ["fewest"] = "Fewest in bank: the animal whose products (not Fertiliser) you have the fewest of.",
+        ["fertiliser"] = "Fertiliser: the most Fertiliser.",
+        ["mastery"] = "Mastery tasks: easiest unfinished Mastery Guild task first, then the one closest to done.",
+    };
 
     const string SortCustom = "custom";
     static readonly (string id, string label)[] Sorts =
@@ -57,7 +60,7 @@ public partial class MeowRanch
         ("mastery", "Mastery tasks"),
     };
 
-    volatile bool _animalDied;   // set by the game's event (maybe off the main thread), acted on next frame
+    volatile bool _checkBuy;   // set by a death (maybe off the main thread) and by closing the window, acted on next frame
     volatile bool _syncAutoBuy;  // the Auto buy checkboxes need setting again (load, a setting changed, a death, gold changed)
     volatile bool _checkTreats;  // the game fed treats, an item came in, or animals or settings changed
     VBoxContainer? _animalsBox;
@@ -110,7 +113,7 @@ public partial class MeowRanch
 
     void WatchAnimals(RanchingPassiveComponent ranch)
     {
-        _removedHandler = (_, e) => { if (e.Died) _animalDied = true; };   // only a death, not a sale
+        _removedHandler = (_, e) => { if (e.Died) _checkBuy = true; };   // only a death, not a sale
         ranch.AnimalRemovedFromEnclosure += _removedHandler;
         _goldHandler = (_, _) => _syncAutoBuy = true;   // gold crossed the floor (or not): the checkboxes may change
         ranch.Wallet.CurrencyQuantityChanged += _goldHandler;
@@ -146,12 +149,12 @@ public partial class MeowRanch
             && Lands(r).Any(l => l.ActiveEnclosure!.ActiveAnimals.Any(a => a.Recipe.Treats.Any(t => t.Item == i)));
     }
 
-    // Every frame or offline tick (when Auto ranch is on): buy after a death, the Auto buy checkboxes and treats, each only after a game event.
+    // Every frame or offline tick (when Auto ranch is on): buy into empty spaces (after a death or when the window closes), the Auto buy checkboxes and treats, each only after a game event.
     void TickAnimals(RanchingPassiveComponent ranch)
     {
-        if (_animalDied)
+        if (_checkBuy)
         {
-            _animalDied = false;
+            _checkBuy = false;
             _syncAutoBuy = true;   // fewest in bank and the like may pick another animal now
             try { if (_settings.AutoBuy) BuyAnimals(ranch); }
             catch (Exception ex) { _ctx.Log($"Buying animals failed: {ex.Message}"); }
@@ -611,10 +614,11 @@ public partial class MeowRanch
             }, 6, 38).Root);
         if (enclosure.Animals.Count > 1)   // only with more than one kind of animal: otherwise nothing to sort
         {
-            var priority = new OptionButton { SizeFlagsVertical = Control.SizeFlags.ShrinkCenter }.Tip(SortsTooltip);
+            var priority = new OptionButton { SizeFlagsVertical = Control.SizeFlags.ShrinkCenter };
             // "Mastery tasks" only while a task names one of this land's animals (or it is already chosen)
             var tasks = MasteryTasks(land.ActiveEnclosure!.CurrentEnclosure.Animals.ToList());
             var sorts = Sorts.Where(x => x.id != "mastery" || s.Priority == "mastery" || land.ActiveEnclosure.CurrentEnclosure.Animals.Any(tasks.ContainsKey)).ToArray();
+            priority.Tip(string.Join("\n", sorts.Select(x => SortHelp[x.id])));   // only its choices
             foreach (var (_, label) in sorts) priority.AddItem(label);
             priority.Selected = Math.Max(0, Array.FindIndex(sorts, x => x.id == s.Priority));
             priority.ItemSelected += i => { s.Priority = sorts[(int)i].id; SaveSettings(); };
